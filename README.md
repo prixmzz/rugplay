@@ -101,12 +101,12 @@ The included Docker Compose setup runs the website, WebSocket server, PostgreSQL
 
 ### Deploying with Cloudflare Tunnel
 
-Use the `cloudflared` service already running on the host; no tunnel token is needed in this repository. The Compose file publishes the app and WebSocket ports on host loopback (`127.0.0.1:3000` and `127.0.0.1:8080`) and does not start Caddy unless the `direct` profile is enabled.
+Use the `cloudflared` service already running on the host; no tunnel token is needed in this repository. The Compose file publishes the app and WebSocket on host loopback, using `APP_HOST_PORT` (default `32123`) and `WEBSOCKET_HOST_PORT` (default `32124`). It does not start Caddy unless the `direct` profile is enabled.
 
 1. In `website/.env`, set `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com`.
 2. In your existing Cloudflare Tunnel configuration, route the public hostnames to these local services:
-   - `your-domain.com` → `http://localhost:3000`
-   - `ws.your-domain.com` → `http://localhost:8080`
+   - `your-domain.com` → `http://localhost:32123`
+   - `ws.your-domain.com` → `http://localhost:32124`
 3. Start the stack without the `direct` profile:
 
    ```bash

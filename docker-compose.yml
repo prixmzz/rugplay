@@ -35,7 +35,7 @@ services:
       args:
         PUBLIC_WEBSOCKET_URL: ${PUBLIC_WEBSOCKET_URL:?Set PUBLIC_WEBSOCKET_URL in website/.env}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${APP_HOST_PORT:-32123}:3000"
     env_file:
       - website/.env
     depends_on:
@@ -57,7 +57,7 @@ services:
       target: production-websocket
       dockerfile: Dockerfile
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${WEBSOCKET_HOST_PORT:-32124}:8080"
     env_file:
       - website/.env
     depends_on:
