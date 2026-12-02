@@ -1,9 +1,10 @@
 import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { env } from '$env/dynamic/private';
+import { building } from '$app/environment';
 import * as schema from './schema';
 
-if (!env.DATABASE_URL) throw new Error('DATABASE_URL is not set');
+if (!building && !env.DATABASE_URL) throw new Error('DATABASE_URL is not set');
 /**
  * Cache the database connection in development. This avoids creating a new connection on every HMR
  * update.
@@ -12,7 +13,7 @@ const globalForDb = globalThis as unknown as {
     client: postgres.Sql | undefined;
 };
 
-const client = globalForDb.client ?? postgres(env.DATABASE_URL, {
+const client = globalForDb.client ?? postgres(env.DATABASE_URL ?? 'postgres://build:build@localhost:5432/build', {
     max: 5,
     idle_timeout: 20,
     connect_timeout: 10,

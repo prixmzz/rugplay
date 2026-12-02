@@ -7,6 +7,7 @@
 Rugplay is a realistic cryptocurrency trading simulator that lets you experience the risks and mechanics of decentralized exchanges without real financial consequences. Create coins, trade with liquidity pools, and learn about "rug pulls" in a... relatively safe environment :)
 
 ## Features
+
 - 🪙 Create coins
 - 🟢 Buy coins
 - 🔴 Sell coins
@@ -22,192 +23,136 @@ Rugplay is a realistic cryptocurrency trading simulator that lets you experience
 
 ### Prerequisites
 
-Before you begin, make sure you have the following installed:
+- [Node.js](https://nodejs.org/) (LTS recommended)
+- [Bun](https://bun.sh/) (WebSocket server)
+- [Docker](https://www.docker.com/) (local PostgreSQL and Redis)
 
-- [Node.js](https://nodejs.org/) (LTS version recommended)
-- [Bun](https://bun.sh/) (for websocket server)
-- [Docker](https://www.docker.com/) (for running Redis and PostgreSQL)
+### Local Development
 
-### Getting Started
-
-1. **Clone the repository**
+1. Clone the repository:
 
    ```bash
    git clone https://github.com/outpoot/rugplay.git
    cd rugplay
    ```
 
-2. **Set up Redis**
+2. Start local PostgreSQL and Redis:
 
-   Create a Redis Docker container:
    ```bash
-   docker run -d --name rugplay-redis -p 6379:6379 -v rugplay_redisdata:/data --restart unless-stopped redis:8-alpine redis-server --save 60 1
+   docker run -d --name rugplay-postgres -e POSTGRES_USER=pguser -e POSTGRES_PASSWORD=pgpass -e POSTGRES_DB=rugplay -p 5432:5432 -v rugplay_pgdata:/var/lib/postgresql/data pgvector/pgvector:pg16
+   docker run -d --name rugplay-redis -p 6379:6379 -v rugplay_redisdata:/data redis:8-alpine redis-server --save 60 1
    ```
 
-   **Alternative:** You can also [download and install Redis directly](https://redis.io/downloads/) for your operating system, or use a managed Redis service such as Redis Cloud.
+3. Create a Discord application in the [Discord Developer Portal](https://discord.com/developers/applications). Add `http://localhost:5173/api/auth/callback/discord` as an OAuth2 redirect URL. Discord must provide an email address for each user.
 
-3. **Set up PostgreSQL**
+4. Copy `website/.env.example` to `website/.env`. For local development, set:
 
-   You have two main options for your Postgres database:
-
-   - **Run Postgres locally with Docker:**
-     ```bash
-     docker run -d --name rugplay-postgres -e POSTGRES_USER=pguser -e POSTGRES_PASSWORD=pgpass -e POSTGRES_DB=rugplay -p 5432:5432 -v rugplay_pgdata:/var/lib/postgresql/data --restart unless-stopped pgvector/pgvector:pg16
-     ```
-
-   - **Use a managed cloud Postgres provider:**
-     Services like [Supabase](https://supabase.com/), [Neon](https://neon.tech/), or others let you create a Postgres database online, often with a free tier. Simply grab your connection details (host, user, password, database name) from your provider.
-
-   After your database is running, update your `DATABASE_URL` in the `.env` file to point to your Postgres instance.
-
-   If you are running Postgres locally, you can seed the database with:
-   ```bash
-   docker exec -it rugplay-postgres psql -d rugplay -U pguser
+   ```ini
+   DATABASE_URL=postgresql://pguser:pgpass@localhost:5432/rugplay
+   REDIS_URL=redis://localhost:6379
+   PUBLIC_BETTER_AUTH_URL=http://localhost:5173
+   PUBLIC_WEBSOCKET_URL=ws://localhost:8080
    ```
-   Then, copy and paste the SQL from the migration files (e.g. `website/drizzle/0000_crazy_bloodstrike.sql`).
 
-4. **Configure Discord OAuth**
+   Fill in the Discord client ID and secret, plus Backblaze B2 credentials for image uploads. `OPENROUTER_API_KEY` is optional; AI-assisted prediction features will be unavailable without it.
 
-   - Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
-   - Open **OAuth2**, add these redirect URLs, and copy the application's client ID and client secret:
-     - `http://localhost:5173/api/auth/callback/discord`
-     - `http://localhost:3002/api/auth/callback/discord`
-     - `https://your-production-domain/api/auth/callback/discord`
-   - Use the same origin as `PUBLIC_BETTER_AUTH_URL` for the matching redirect URL. Discord requires an exact match.
-   - Discord must provide an email address for the account to sign in, because Rugplay requires one for each user.
-
-5. **Configure Environment Variables**
+5. Install dependencies and migrate the database:
 
    ```bash
    cd website
-   cp .env.example .env
+   npm install
+   npm run db:migrate
+   cd websocket
+   bun install
    ```
 
-   Edit `.env` with your values. Example:
+6. Start the WebSocket server with `bun run src/main.ts` from `website/websocket`. In a second terminal, start the website with `npm run dev` from `website`. Visit http://localhost:5173.
 
-   ```ini
-   # --- Database ---
-   DATABASE_URL=postgres://pguser:pgpass@localhost:5432/rugplay   # PostgreSQL connection string
-   POSTGRES_USER=pguser      # PostgreSQL username (should match Docker config)
-   POSTGRES_PASSWORD=pgpass  # PostgreSQL password (should match Docker config)
-   POSTGRES_DB=rugplay       # PostgreSQL database name (should match Docker config)
+## Single-Server Deployment (Docker)
 
-   # --- Redis ---
-   REDIS_URL=redis://localhost:6379  # Redis connection string
+The included Docker Compose setup runs the website, WebSocket server, PostgreSQL, Redis, and Caddy on one Linux server. Caddy automatically provisions HTTPS certificates.
 
-   # --- Auth ---
-   PRIVATE_BETTER_AUTH_SECRET=your_secret_here   # Any alphanumeric string for session encryption
-   PUBLIC_BETTER_AUTH_URL=http://localhost:5173  # For development, use http://localhost:5173. For production, use http://localhost:3002
+1. Point DNS A records for `your-domain.com` and `ws.your-domain.com` to the server. Allow inbound TCP ports 80 and 443 (and UDP 443 for HTTP/3).
+2. Install Docker Engine with the Compose plugin, clone this repository, and copy the environment template:
 
-   # --- Discord OAuth ---
-   DISCORD_CLIENT_ID=your_discord_client_id
-   DISCORD_CLIENT_SECRET=your_discord_client_secret
-
-   # --- Websocket ---
-   PUBLIC_WEBSOCKET_URL=ws://localhost:8080      # URL of the websocket server
-
-   # --- Optional: AWS (for additional features) ---
-   AWS_ACCESS_KEY_ID=your_aws_access_key
-   AWS_SECRET_ACCESS_KEY=your_aws_secret_key
-   AWS_REGION=us-east-1
-
-   # --- Optional: OpenRouter (for AI features) ---
-   OPENROUTER_API_KEY=your_openrouter_api_key
+   ```bash
+   git clone https://github.com/outpoot/rugplay.git
+   cd rugplay
+   cp website/.env.example website/.env
    ```
 
-   **Notes:**
-   - For production, change `PUBLIC_BETTER_AUTH_URL` to `http://localhost:3002` or your deployed domain.
-   - The `DATABASE_URL` should match your Postgres Docker container settings.
-   - The `REDIS_URL` should match your Redis Docker container settings.
-   - AWS and OpenRouter variables are optional and only needed for advanced features.
+3. Edit `website/.env`:
+   - Set `DOMAIN`, `PUBLIC_BETTER_AUTH_URL=https://your-domain.com`, and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com`.
+   - Set a strong alphanumeric `POSTGRES_PASSWORD`, and use the same password in `DATABASE_URL`.
+   - Generate `PRIVATE_BETTER_AUTH_SECRET` with `openssl rand -hex 32`.
+   - Add your Discord client ID and secret. Register `https://your-domain.com/api/auth/callback/discord` in the Discord Developer Portal.
+   - Add Backblaze B2 credentials for image uploads. `OPENROUTER_API_KEY` is optional.
+
+4. Start the stack:
+
+   ```bash
+   docker compose --env-file website/.env up -d --build
+   docker compose --env-file website/.env ps
+   ```
+
+   Database migrations run automatically before the app starts. The cleanup migration preserves any non-empty legacy gem transaction table and stops with an error so its records can be archived first. Once Caddy has obtained certificates, visit `https://your-domain.com`.
+
+5. View app logs with `docker compose --env-file website/.env logs -f app`. To deploy updates, run `git pull` followed by the `up -d --build` command above. PostgreSQL, Redis, and Caddy state persist in Docker volumes. **Do not run `docker compose down -v` unless you intend to delete that data.**
+
+### Deploying with Cloudflare Tunnel
+
+Cloudflare Tunnel is an alternative to exposing ports 80/443 on your server. Keep `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com` in `website/.env`.
+
+1. Create a remotely-managed tunnel in the Cloudflare dashboard and copy its tunnel token into `CLOUDFLARED_TUNNEL_TOKEN` in `website/.env`.
+2. Add two public hostnames to the tunnel, both pointing to the internal service `http://caddy:8080`:
+   - `your-domain.com`
+   - `ws.your-domain.com`
+3. Set `CADDYFILE=Caddyfile.tunnel` and `CADDY_BIND_ADDRESS=127.0.0.1` in `website/.env`. This uses a tunnel-specific HTTP-only Caddy config and binds Caddy's published ports to localhost; the tunnel reaches Caddy over the private Compose network.
+4. Start the stack with the tunnel profile:
+
+   ```bash
+   docker compose --env-file website/.env --profile cloudflared up -d --build
+   ```
+
+The tunnel profile starts `cloudflared` alongside the app. No inbound firewall ports are needed for Cloudflare Tunnel. For subsequent updates, run `git pull` and repeat the same command.
+
+### Deploying with Coolify
+
+Use the dedicated [`docker-compose.coolify.yml`](docker-compose.coolify.yml) file. It leaves HTTP routing to Coolify's proxy, so it does not bind ports 80/443 or require Caddy.
+
+1. In Coolify, create a Docker Compose application from this Git repository. Set the base directory to `/` and the Compose file to `docker-compose.coolify.yml`. Enable automatic deployments for your branch.
+2. Add the environment variables declared in the Compose file in Coolify's **Environment Variables** page. Coolify detects the required variables from the Compose file. Use the values from `website/.env.example`, and:
+   - Generate a strong alphanumeric `POSTGRES_PASSWORD` (for example, `openssl rand -hex 24`) and use the same value in `DATABASE_URL`, with `postgres` as its hostname (for example, `postgresql://rugplay_user:<password>@postgres:5432/rugplay`).
+   - Set `REDIS_URL=redis://redis:6379` or leave it at its default.
+   - Mark credentials and secrets as secret variables in Coolify. `OPENROUTER_API_KEY` is optional.
+3. Configure the Discord callback URL as `https://your-domain.com/api/auth/callback/discord`.
+4. In **Domains**, route `https://your-domain.com:3000` to service `app` and `https://ws.your-domain.com:8080` to service `websocket`. In the environment variables, set `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com`.
+5. Deploy once in Coolify. After that, push changes to the connected branch to trigger automatic deployments. The one-command redeploy is:
+
+   ```bash
+   git push origin main
+   ```
+
+Change `main` if Coolify is configured to deploy a different branch. PostgreSQL and Redis data are stored in Compose volumes and survive redeployments.
 
 ### Granting Admin Access
 
-1. Sign in with Discord once so your user is created in the database.
-2. Connect to the PostgreSQL database configured by `DATABASE_URL` and grant admin access to that account by its Discord email:
+After signing in once with Discord, connect to the database:
 
-   ```sql
-   UPDATE "user"
-   SET is_admin = TRUE
-   WHERE email = 'your-discord-email@example.com'
-   RETURNING id, username, email, is_admin;
-   ```
+```bash
+docker compose --env-file website/.env exec postgres psql -U rugplay_user -d rugplay
+```
 
-   The returned row confirms which account was updated. If no row is returned, check that the user has signed in and that the email matches the database.
-3. Sign out and sign back in for the updated access to take effect.
-
-To remove admin access, run:
+Replace the username and database if you changed them in `website/.env`, then run:
 
 ```sql
 UPDATE "user"
-SET is_admin = FALSE
+SET is_admin = TRUE
 WHERE email = 'your-discord-email@example.com'
 RETURNING id, username, email, is_admin;
 ```
 
-6. **Install Dependencies**
-
-   Set up the websocket server:
-   ```bash
-   cd website/websocket
-   bun install
-   ```
-
-   Set up the main website:
-   ```bash
-   cd ../
-   npm install --include=dev
-   ```
-
-### Running the Application
-
-1. **Start the websocket server**
-
-   ```bash
-   cd website/websocket
-   bun run src/main.ts
-   ```
-
-2. **Start the main website (Development Mode)**
-
-   In a new terminal:
-   ```bash
-   cd website
-   npm run dev
-   ```
-
-   The development server will be available at http://localhost:5173
-
-### Production Deployment
-
-#### Using Docker (Recommended)
-
-1. **Build and start with Docker:**
-
-    ```bash
-    ./build.sh
-    ```
-
-    This will automatically start all required services, including the Database, Redis and the websocket server, as Docker containers. You do not need to run the websocket server manually when using Docker Compose for deployment.
-
-2. The app will be available at http://localhost:3002
-
-#### Manual Deployment
-
-1. **Build the website:**
-
-    ```bash
-    cd website
-    npm run build
-    npm run preview
-    ```
-
-2. **Start the websocket server:**
-
-    ```bash
-    cd website/websocket
-    bun run src/main.ts
-    ```
+Sign out and back in for the change to take effect. Set `is_admin = FALSE` to revoke access.
 
 ## License
 

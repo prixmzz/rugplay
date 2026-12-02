@@ -331,6 +331,11 @@ function connect(): void {
     if (!browser) return;
     shouldReconnect = true;
 
+    if (!WEBSOCKET_URL) {
+        console.error('PUBLIC_WEBSOCKET_URL is not set');
+        return;
+    }
+
     // Don't connect if already connected or connecting
     if (isSocketConnected() || isSocketConnecting()) {
         return;

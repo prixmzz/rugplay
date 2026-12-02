@@ -380,7 +380,7 @@
 
 <SEO
 	title="Shop - Rugplay"
-	description="Buy Gems to unlock name colors and cosmetics in Rugplay. Open crates for random rewards."
+	description="Spend Gems on name colors and cosmetics in Rugplay. Open crates for random rewards."
 	keywords="rugplay shop, gems, name colors, cosmetics, crates"
 />
 

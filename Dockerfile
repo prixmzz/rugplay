@@ -16,6 +16,8 @@ RUN apt-get update -qq && \
     && rm -rf /var/lib/apt/lists/*
 
 FROM base-node AS build-main
+ARG PUBLIC_WEBSOCKET_URL
+ENV PUBLIC_WEBSOCKET_URL=${PUBLIC_WEBSOCKET_URL}
 # Copy package files
 COPY website/package.json website/package-lock.json* ./
 
@@ -46,9 +48,12 @@ FROM base-node AS production-main
 COPY --from=build-main --chown=node:node /app/build ./build
 COPY --from=build-main --chown=node:node /app/node_modules ./node_modules
 COPY --from=build-main --chown=node:node /app/package.json ./package.json
+COPY --from=build-main --chown=node:node /app/drizzle ./drizzle
+COPY --from=build-main --chown=node:node /app/drizzle.config.ts ./drizzle.config.ts
+COPY --from=build-main --chown=node:node /app/src/lib/server/db/schema.ts ./src/lib/server/db/schema.ts
 USER node
 EXPOSE 3000
-CMD ["node", "build"]
+CMD ["sh", "-c", "npm run db:migrate && node build"]
 
 FROM oven/bun:1 AS production-websocket
 WORKDIR /websocket

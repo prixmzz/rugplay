@@ -1,7 +1,5 @@
-import { PUBLIC_B2_BUCKET, PUBLIC_B2_ENDPOINT } from "$env/static/public";
+import { env } from '$env/dynamic/public';
 import { error, isHttpError } from '@sveltejs/kit';
-
-const EXPECTED_HOST = new URL(PUBLIC_B2_ENDPOINT).hostname;
 
 export async function GET({ params, request }) {
     const path = params.path;
@@ -14,9 +12,14 @@ export async function GET({ params, request }) {
         throw error(400, 'Invalid path');
     }
 
-    const s3Url = `${PUBLIC_B2_ENDPOINT}/${PUBLIC_B2_BUCKET}/${path}`;
+    if (!env.PUBLIC_B2_ENDPOINT || !env.PUBLIC_B2_BUCKET) {
+        throw error(500, 'Object storage is not configured');
+    }
 
-    if (new URL(s3Url).hostname !== EXPECTED_HOST) {
+    const expectedHost = new URL(env.PUBLIC_B2_ENDPOINT).hostname;
+    const s3Url = `${env.PUBLIC_B2_ENDPOINT}/${env.PUBLIC_B2_BUCKET}/${path}`;
+
+    if (new URL(s3Url).hostname !== expectedHost) {
         throw error(400, 'Invalid path');
     }
 

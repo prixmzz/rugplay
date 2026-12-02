@@ -1,18 +1,21 @@
 import OpenAI from 'openai';
 import { z } from 'zod';
-import { OPENROUTER_API_KEY } from '$env/static/private';
+import { env } from '$env/dynamic/private';
 import { db } from './db';
 import { coin, user, transaction, priceHistory } from './db/schema';
 import { eq, desc, sql, gte } from 'drizzle-orm';
 
-if (!OPENROUTER_API_KEY) {
-    throw new Error('OPENROUTER_API_KEY is not set – AI features are disabled.');
-}
+let openai: OpenAI | undefined;
 
-const openai = new OpenAI({
-    baseURL: 'https://openrouter.ai/api/v1',
-    apiKey: OPENROUTER_API_KEY,
-});
+function getOpenAIClient(): OpenAI {
+    const apiKey = env.OPENROUTER_API_KEY;
+    if (!apiKey) throw new Error('OPENROUTER_API_KEY is not set');
+    openai ??= new OpenAI({
+        baseURL: 'https://openrouter.ai/api/v1',
+        apiKey,
+    });
+    return openai;
+}
 
 const MODELS = {
     STANDARD: 'google/gemini-3.1-flash-lite',
@@ -214,7 +217,7 @@ function extractCoinSymbols(text: string): string[] {
 }
 
 export async function validateQuestion(question: string, description?: string): Promise<QuestionValidationResult> {
-    if (!OPENROUTER_API_KEY) {
+    if (!env.OPENROUTER_API_KEY) {
         return {
             isValid: false,
             requiresWebSearch: false,
@@ -292,7 +295,7 @@ Respond with ONLY a JSON object in exactly this format (all fields required):
 `;
 
     try {
-        const completion = await openai.chat.completions.create({
+        const completion = await getOpenAIClient().chat.completions.create({
             model: MODELS.STANDARD,
             messages: [
                 { role: 'system', content: 'You are a prediction market validator for Rugplay, a crypto trading simulation platform. Always respond with valid JSON matching the requested schema.' },
@@ -332,7 +335,7 @@ export async function resolveQuestion(
     requiresWebSearch: boolean,
     customRugplayData?: string
 ): Promise<QuestionResolutionResult> {
-    if (!OPENROUTER_API_KEY) {
+    if (!env.OPENROUTER_API_KEY) {
         return {
             resolution: false,
             confidence: 0,
@@ -378,7 +381,7 @@ Respond with JSON: { "resolution": boolean, "confidence": number (0-100), "reaso
 `;
 
     try {
-        const completion = await openai.chat.completions.create({
+        const completion = await getOpenAIClient().chat.completions.create({
             model,
             messages: [
                 { role: 'system', content: 'You are a prediction market resolver for Rugplay, a crypto trading simulation platform. Analyze the provided data carefully and resolve the question with a definitive YES or NO. Always respond with valid JSON matching the requested schema. Base your decision on factual data provided, not speculation.' },

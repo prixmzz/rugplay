@@ -1,0 +1,7 @@
+:8080 {
+	@site host {$DOMAIN}
+	reverse_proxy @site app:3000
+
+	@websocket host ws.{$DOMAIN}
+	reverse_proxy @websocket websocket:8080
+}

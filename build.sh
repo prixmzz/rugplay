@@ -1,27 +1,10 @@
-#!/bin/bash
+#!/bin/sh
+set -eu
 
-echo "🚀 Starting Rugplay deployment..."
-echo "📥 Pulling latest changes..."
-git pull
+if [ ! -f website/.env ]; then
+    echo "Missing website/.env. Copy website/.env.example and configure it first." >&2
+    exit 1
+fi
 
-echo "🔨 Building Docker images..."
-docker compose build --no-cache
-
-echo "🛑 Stopping existing containers..."
-docker compose down --volumes --remove-orphans
-
-echo "🏗️ Starting containers..."
-docker compose up -d
-
-echo "⏳ Waiting for services to start..."
-sleep 10
-
-echo "🔍 Checking container status..."
-docker compose ps
-
-echo "📊 Checking service health..."
-echo "Main app: http://localhost:3002"
-echo "WebSocket: http://localhost:8081/health"
-
-echo "📋 Tailing logs (press Ctrl+C to stop)..."
-docker compose logs -f
+docker compose --env-file website/.env up -d --build
+docker compose --env-file website/.env ps

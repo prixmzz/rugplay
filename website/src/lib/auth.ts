@@ -3,7 +3,7 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { env as privateEnv } from '$env/dynamic/private';
 import { env as publicEnv } from '$env/dynamic/public';
-import { dev } from '$app/environment';
+import { building, dev } from '$app/environment';
 import { db } from "./server/db";
 import * as schema from "./server/db/schema";
 import { generateUsername } from "./utils/random";
@@ -11,17 +11,18 @@ import { apiKey } from "@better-auth/api-key";
 import { sveltekitCookies } from "better-auth/svelte-kit";
 import { getRequestEvent } from "$app/server";
 
-if (!privateEnv.DISCORD_CLIENT_ID) throw new Error('DISCORD_CLIENT_ID is not set');
-if (!privateEnv.DISCORD_CLIENT_SECRET) throw new Error('DISCORD_CLIENT_SECRET is not set');
-if (!publicEnv.PUBLIC_BETTER_AUTH_URL) throw new Error('PUBLIC_BETTER_AUTH_URL is not set');
+if (!building && !privateEnv.DISCORD_CLIENT_ID) throw new Error('DISCORD_CLIENT_ID is not set');
+if (!building && !privateEnv.DISCORD_CLIENT_SECRET) throw new Error('DISCORD_CLIENT_SECRET is not set');
+if (!building && !privateEnv.PRIVATE_BETTER_AUTH_SECRET) throw new Error('PRIVATE_BETTER_AUTH_SECRET is not set');
+if (!building && !publicEnv.PUBLIC_BETTER_AUTH_URL) throw new Error('PUBLIC_BETTER_AUTH_URL is not set');
 
 export const auth = betterAuth({
-    baseURL: publicEnv.PUBLIC_BETTER_AUTH_URL,
-    secret: privateEnv.PRIVATE_BETTER_AUTH_SECRET,
+    baseURL: publicEnv.PUBLIC_BETTER_AUTH_URL ?? 'http://localhost:5173',
+    secret: privateEnv.PRIVATE_BETTER_AUTH_SECRET ?? 'build-only-secret',
     appName: "Rugplay",
 
     trustedOrigins: [
-        publicEnv.PUBLIC_BETTER_AUTH_URL,
+        publicEnv.PUBLIC_BETTER_AUTH_URL ?? 'http://localhost:5173',
         ...(dev ? ["http://localhost:5173"] : []),
     ],
 
@@ -52,8 +53,8 @@ export const auth = betterAuth({
     }),
     socialProviders: {
         discord: {
-            clientId: privateEnv.DISCORD_CLIENT_ID,
-            clientSecret: privateEnv.DISCORD_CLIENT_SECRET,
+            clientId: privateEnv.DISCORD_CLIENT_ID ?? 'build-only-client-id',
+            clientSecret: privateEnv.DISCORD_CLIENT_SECRET ?? 'build-only-client-secret',
         }
     },
     user: {

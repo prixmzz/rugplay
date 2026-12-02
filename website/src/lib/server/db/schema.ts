@@ -355,17 +355,6 @@ export const apikey = pgTable("apikey", {
 	keyIdx: index("idx_apikey_key").on(table.key)
 }));
 
-export const gemTransactions = pgTable("gem_transactions", {
-	id: serial("id").primaryKey(),
-	userId: integer("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
-	polarOrderId: varchar("polar_order_id", { length: 100 }).notNull().unique(),
-	gemsAmount: integer("gems_amount").notNull(),
-	usdAmount: integer("usd_amount").notNull(), // in cents
-	createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => ({
-	userIdIdx: index("gem_transactions_user_id_idx").on(table.userId),
-}));
-
 export const userInventory = pgTable("user_inventory", {
 	id: serial("id").primaryKey(),
 	userId: integer("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),

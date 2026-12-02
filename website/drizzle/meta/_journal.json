@@ -99,6 +99,13 @@
       "when": 1794406712049,
       "tag": "0013_user_follow",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796249915157,
+      "tag": "0014_remove_payment_features",
+      "breakpoints": true
     }
   ]
 }
