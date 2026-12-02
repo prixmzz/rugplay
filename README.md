@@ -66,17 +66,15 @@ Before you begin, make sure you have the following installed:
    ```
    Then, copy and paste the SQL from the migration files (e.g. `website/drizzle/0000_crazy_bloodstrike.sql`).
 
-4. **Configure Google OAuth**
+4. **Configure Discord OAuth**
 
-   - Go to [Google Auth Platform dashboard](https://console.cloud.google.com/auth/clients)
-   - Create a new client:
-     - Application type: "Web application"
-     - Name: Your choice
-     - Authorized JavaScript origins: Can be left empty
-     - Authorized redirect URIs:
-       - http://localhost:3002/api/auth/callback/google
-       - http://localhost:5173/api/auth/callback/google
-       - Production URL
+   - Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+   - Open **OAuth2**, add these redirect URLs, and copy the application's client ID and client secret:
+     - `http://localhost:5173/api/auth/callback/discord`
+     - `http://localhost:3002/api/auth/callback/discord`
+     - `https://your-production-domain/api/auth/callback/discord`
+   - Use the same origin as `PUBLIC_BETTER_AUTH_URL` for the matching redirect URL. Discord requires an exact match.
+   - Discord must provide an email address for the account to sign in, because Rugplay requires one for each user.
 
 5. **Configure Environment Variables**
 
@@ -101,9 +99,9 @@ Before you begin, make sure you have the following installed:
    PRIVATE_BETTER_AUTH_SECRET=your_secret_here   # Any alphanumeric string for session encryption
    PUBLIC_BETTER_AUTH_URL=http://localhost:5173  # For development, use http://localhost:5173. For production, use http://localhost:3002
 
-   # --- Google OAuth ---
-   GOOGLE_CLIENT_ID=your_google_client_id
-   GOOGLE_CLIENT_SECRET=your_google_client_secret
+   # --- Discord OAuth ---
+   DISCORD_CLIENT_ID=your_discord_client_id
+   DISCORD_CLIENT_SECRET=your_discord_client_secret
 
    # --- Websocket ---
    PUBLIC_WEBSOCKET_URL=ws://localhost:8080      # URL of the websocket server
@@ -122,6 +120,30 @@ Before you begin, make sure you have the following installed:
    - The `DATABASE_URL` should match your Postgres Docker container settings.
    - The `REDIS_URL` should match your Redis Docker container settings.
    - AWS and OpenRouter variables are optional and only needed for advanced features.
+
+### Granting Admin Access
+
+1. Sign in with Discord once so your user is created in the database.
+2. Connect to the PostgreSQL database configured by `DATABASE_URL` and grant admin access to that account by its Discord email:
+
+   ```sql
+   UPDATE "user"
+   SET is_admin = TRUE
+   WHERE email = 'your-discord-email@example.com'
+   RETURNING id, username, email, is_admin;
+   ```
+
+   The returned row confirms which account was updated. If no row is returned, check that the user has signed in and that the email matches the database.
+3. Sign out and sign back in for the updated access to take effect.
+
+To remove admin access, run:
+
+```sql
+UPDATE "user"
+SET is_admin = FALSE
+WHERE email = 'your-discord-email@example.com'
+RETURNING id, username, email, is_admin;
+```
 
 6. **Install Dependencies**
 

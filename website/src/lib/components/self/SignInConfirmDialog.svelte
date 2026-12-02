@@ -12,7 +12,7 @@
 
 	async function onConfirm() {
 		await signIn.social({
-			provider: 'google',
+			provider: 'discord',
 			callbackURL: `${page.url.pathname}?signIn=1`
 		});
 	}
@@ -27,8 +27,7 @@
 		<DialogHeader>
 			<DialogTitle>Sign in to Rugplay</DialogTitle>
 			<DialogDescription>
-				Choose a service to sign in with. Your account will be created automatically if you don't
-				have one.
+				Sign in with Discord. Your account will be created automatically if you don't have one.
 			</DialogDescription>
 		</DialogHeader>
 		<div class="flex flex-col gap-4 py-2">
@@ -37,12 +36,7 @@
 				variant="outline"
 				onclick={() => onConfirm()}
 			>
-				<img
-					class="h-5 w-5"
-					src="https://lh3.googleusercontent.com/COxitqgJr1sJnIDe8-jiKhxDx1FrYbtRHKJ9z_hELisAlapwE9LUPh6fcXIfb5vwpbMl4xl9H9TRFPc5NOO8Sb3VSgIBrfRYvW6cUA"
-					alt="Google"
-				/>
-				<span>Continue with Google</span>
+				<span>Continue with Discord</span>
 			</Button>
 
 			<p class="text-muted-foreground text-center text-xs">
