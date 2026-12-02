@@ -70,7 +70,7 @@ Rugplay is a realistic cryptocurrency trading simulator that lets you experience
 
 ## Single-Server Deployment (Docker)
 
-The included Docker Compose setup runs the website, WebSocket server, PostgreSQL, Redis, and Caddy on one Linux server. Caddy automatically provisions HTTPS certificates.
+The included Docker Compose setup runs the website, WebSocket server, PostgreSQL, and Redis on one Linux server. You can use the host-installed Cloudflare Tunnel or enable the optional Caddy profile for direct HTTPS.
 
 1. Point DNS A records for `your-domain.com` and `ws.your-domain.com` to the server. Allow inbound TCP ports 80 and 443 (and UDP 443 for HTTP/3).
 2. Install Docker Engine with the Compose plugin, clone this repository, and copy the environment template:
@@ -88,11 +88,11 @@ The included Docker Compose setup runs the website, WebSocket server, PostgreSQL
    - Add your Discord client ID and secret. Register `https://your-domain.com/api/auth/callback/discord` in the Discord Developer Portal.
    - Add Backblaze B2 credentials for image uploads. `OPENROUTER_API_KEY` is optional.
 
-4. Start the stack:
+4. Start the stack with Caddy:
 
    ```bash
-   docker compose --env-file website/.env up -d --build
-   docker compose --env-file website/.env ps
+   docker compose --env-file website/.env --profile direct up -d --build
+   docker compose --env-file website/.env --profile direct ps
    ```
 
    Database migrations run automatically before the app starts. The cleanup migration preserves any non-empty legacy gem transaction table and stops with an error so its records can be archived first. Once Caddy has obtained certificates, visit `https://your-domain.com`.
@@ -101,20 +101,19 @@ The included Docker Compose setup runs the website, WebSocket server, PostgreSQL
 
 ### Deploying with Cloudflare Tunnel
 
-Cloudflare Tunnel is an alternative to exposing ports 80/443 on your server. Keep `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com` in `website/.env`.
+Use the `cloudflared` service already running on the host; no tunnel token is needed in this repository. The Compose file publishes the app and WebSocket ports on host loopback (`127.0.0.1:3000` and `127.0.0.1:8080`) and does not start Caddy unless the `direct` profile is enabled.
 
-1. Create a remotely-managed tunnel in the Cloudflare dashboard and copy its tunnel token into `CLOUDFLARED_TUNNEL_TOKEN` in `website/.env`.
-2. Add two public hostnames to the tunnel, both pointing to the internal service `http://caddy:8080`:
-   - `your-domain.com`
-   - `ws.your-domain.com`
-3. Set `CADDYFILE=Caddyfile.tunnel` and `CADDY_BIND_ADDRESS=127.0.0.1` in `website/.env`. This uses a tunnel-specific HTTP-only Caddy config and binds Caddy's published ports to localhost; the tunnel reaches Caddy over the private Compose network.
-4. Start the stack with the tunnel profile:
+1. In `website/.env`, set `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com`.
+2. In your existing Cloudflare Tunnel configuration, route the public hostnames to these local services:
+   - `your-domain.com` → `http://localhost:3000`
+   - `ws.your-domain.com` → `http://localhost:8080`
+3. Start the stack without the `direct` profile:
 
    ```bash
-   docker compose --env-file website/.env --profile cloudflared up -d --build
+   docker compose --env-file website/.env up -d --build
    ```
 
-The tunnel profile starts `cloudflared` alongside the app. No inbound firewall ports are needed for Cloudflare Tunnel. For subsequent updates, run `git pull` and repeat the same command.
+The host's `cloudflared` process can reach the published loopback ports; no inbound firewall ports are needed. Register `https://your-domain.com/api/auth/callback/discord` in Discord. For updates, run `git pull` and repeat the same Compose command.
 
 ### Deploying with Coolify
 

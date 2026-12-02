@@ -34,6 +34,8 @@ services:
       dockerfile: Dockerfile
       args:
         PUBLIC_WEBSOCKET_URL: ${PUBLIC_WEBSOCKET_URL:?Set PUBLIC_WEBSOCKET_URL in website/.env}
+    ports:
+      - "127.0.0.1:3000:3000"
     env_file:
       - website/.env
     depends_on:
@@ -54,6 +56,8 @@ services:
       context: .
       target: production-websocket
       dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
     env_file:
       - website/.env
     depends_on:
@@ -63,6 +67,7 @@ services:
 
   caddy:
     image: caddy:2-alpine
+    profiles: ["direct"]
     environment:
       DOMAIN: ${DOMAIN:?Set DOMAIN in website/.env}
     ports:
@@ -70,27 +75,12 @@ services:
       - "${CADDY_BIND_ADDRESS:-0.0.0.0}:443:443"
       - "${CADDY_BIND_ADDRESS:-0.0.0.0}:443:443/udp"
     volumes:
-      - ./${CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
       - app
       - websocket
-    restart: unless-stopped
-
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    profiles: ["cloudflared"]
-    command:
-      [
-        "tunnel",
-        "--no-autoupdate",
-        "run",
-        "--token",
-        "${CLOUDFLARED_TUNNEL_TOKEN:-}",
-      ]
-    depends_on:
-      - caddy
     restart: unless-stopped
 
 volumes:
