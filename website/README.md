@@ -18,4 +18,4 @@ The website is built with SvelteKit. For complete local development and single-s
 
 ## Bot accounts
 
-Production runs twenty openly labeled bot accounts through the normal in-game APIs. It also seeds twenty-two stock-ticker coins with synthetic prices; they do not represent live market data, real stocks, or ownership. Apply the checked-in database migrations before starting the app. Set `BOTS_ENABLED=false` to disable automation; in development it is off unless explicitly set to `true`.
+Production runs twenty openly labeled bot accounts through the normal in-game APIs. It also seeds twenty-two stock-ticker coins with synthetic prices; they do not represent live market data, real stocks, or ownership. Admins can view successful and failed bot actions under Admin > Bot activity. Apply the checked-in database migrations before starting the app. Set `BOTS_ENABLED=false` to disable automation; in development it is off unless explicitly set to `true`.

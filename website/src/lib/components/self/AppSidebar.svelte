@@ -175,6 +175,11 @@
 		setOpenMobile(false);
 	}
 
+	function handleBotActivityClick() {
+		goto('/admin/bots');
+		setOpenMobile(false);
+	}
+
 	function handleTermsClick() {
 		goto('/legal/terms');
 		setOpenMobile(false);
@@ -546,6 +551,13 @@
 									>
 										<HugeiconsIcon icon={ChampionIcon} class="text-primary" />
 										Season settings
+									</DropdownMenu.Item>
+									<DropdownMenu.Item
+										onclick={handleBotActivityClick}
+										class="text-primary hover:text-primary!"
+									>
+										<HugeiconsIcon icon={Activity01Icon} class="text-primary" />
+										Bot activity
 									</DropdownMenu.Item>
 								</DropdownMenu.Group>
 							{/if}

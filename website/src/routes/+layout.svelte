@@ -112,6 +112,7 @@
 			'/admin/users': 'User Management',
 			'/admin/promo': 'Promo Codes',
 			'/admin/seasons': 'Season Settings',
+			'/admin/bots': 'Bot Activity',
 			'/transactions': 'Transactions',
 			'/hopium': 'Hopium',
 			'/arcade': 'Arcade',

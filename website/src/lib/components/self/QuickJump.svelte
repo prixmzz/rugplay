@@ -73,6 +73,7 @@
 		{ title: 'API', url: '/api', icon: Key01Icon, auth: true, keywords: 'keys developer' },
 		{ title: 'About', url: '/about', icon: InformationCircleIcon },
 		{ title: 'Admin: Users', url: '/admin/users', icon: Shield01Icon, admin: true },
+		{ title: 'Admin: Bot activity', url: '/admin/bots', icon: Shield01Icon, admin: true },
 		{ title: 'Admin: Promo codes', url: '/admin/promo', icon: Shield01Icon, admin: true },
 		{ title: 'Admin: Seasons', url: '/admin/seasons', icon: Shield01Icon, admin: true }
 	];

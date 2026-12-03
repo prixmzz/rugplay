@@ -79,6 +79,20 @@ export const botProfile = pgTable("bot_profile", {
 	actionCount: integer("action_count").notNull().default(0),
 });
 
+export const botActivityLog = pgTable("bot_activity_log", {
+	id: serial("id").primaryKey(),
+	botUserId: integer("bot_user_id").references(() => user.id, { onDelete: "set null" }),
+	botUsername: varchar("bot_username", { length: 30 }).notNull(),
+	botName: text("bot_name").notNull(),
+	action: varchar("action", { length: 64 }).notNull(),
+	summary: text("summary").notNull(),
+	success: boolean("success").notNull(),
+	createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+	createdAtIdx: index("bot_activity_log_created_at_idx").on(table.createdAt.desc()),
+	botUserCreatedAtIdx: index("bot_activity_log_bot_user_created_at_idx").on(table.botUserId, table.createdAt.desc()),
+}));
+
 export const session = pgTable("session", {
 	id: serial("id").primaryKey(),
 	expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

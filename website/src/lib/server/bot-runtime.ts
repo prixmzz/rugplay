@@ -9,6 +9,7 @@ import { getActiveSeason } from '$lib/server/seasons';
 import { redis } from '$lib/server/redis';
 import { MAX_WATCHLIST_COINS } from '$lib/data/constants';
 import {
+	botActivityLog,
 	botProfile,
 	coin,
 	predictionQuestion,
@@ -295,10 +296,152 @@ async function withBotSession<T>(
 	}
 }
 
+function getBotActionField(body: unknown, key: string): string | undefined {
+	if (body instanceof FormData) {
+		const value = body.get(key);
+		return typeof value === 'string' ? value : undefined;
+	}
+	if (typeof body !== 'object' || body === null || !(key in body)) return undefined;
+	const value = (body as Record<string, unknown>)[key];
+	return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+		? String(value)
+		: undefined;
+}
+
+function describeBotAction(
+	path: string,
+	method: string,
+	body: unknown
+): { action: string; summary: string } {
+	const parts = path
+		.split('?')[0]
+		.split('/')
+		.filter(Boolean)
+		.map(decodeURIComponent);
+	const amount = getBotActionField(body, 'amount') ?? getBotActionField(body, 'betAmount');
+	const methodLabel = method.toLowerCase();
+
+	if (parts[1] === 'coin' && parts[2] === 'create') {
+		const symbol = getBotActionField(body, 'symbol');
+		const name = getBotActionField(body, 'name');
+		if (method === 'GET') {
+			return { action: 'coin_creation_quote', summary: 'Checked coin creation cost' };
+		}
+		return {
+			action: 'coin_create',
+			summary: `Created ${symbol ?? 'a coin'}${name ? ` (${name})` : ''}`
+		};
+	}
+	if (parts[1] === 'coin' && parts[3] === 'trade') {
+		const type = getBotActionField(body, 'type')?.toUpperCase() ?? 'TRADE';
+		const amountDescription =
+			amount === undefined
+				? ''
+				: type === 'BUY'
+					? ` for $${amount}`
+					: ` (${amount} units)`;
+		return {
+			action: 'coin_trade',
+			summary: `${type} ${parts[2]}${amountDescription}`
+		};
+	}
+	if (parts[1] === 'coin' && parts[3] === 'comments') {
+		const content = getBotActionField(body, 'content');
+		return {
+			action: 'coin_comment',
+			summary: `Commented on ${parts[2]}${content ? `: ${content.slice(0, 240)}` : ''}`
+		};
+	}
+	if (parts[1] === 'arcade') {
+		const game = parts[2] ?? 'game';
+		const detail = parts[3] ? ` (${parts[3]})` : '';
+		const tile = getBotActionField(body, 'tileIndex');
+		const summaryParts = [`Arcade ${game}${detail}`];
+		if (amount) summaryParts.push(`wager $${amount}`);
+		if (tile) summaryParts.push(`selected tile ${tile}`);
+		return {
+			action: `arcade_${game}`,
+			summary: summaryParts.join(', ')
+		};
+	}
+	if (parts[1] === 'user' && parts[3] === 'follow') {
+		return {
+			action: method === 'DELETE' ? 'unfollow_user' : 'follow_user',
+			summary: `${method === 'DELETE' ? 'Unfollowed' : 'Followed'} @${parts[2]}`
+		};
+	}
+	if (parts[1] === 'transfer') {
+		const recipient = getBotActionField(body, 'recipientUsername') ?? 'another user';
+		const coinSymbol = getBotActionField(body, 'coinSymbol');
+		return {
+			action: 'transfer',
+			summary: `Transferred ${
+				coinSymbol ? `${amount ?? ''} ${coinSymbol}` : `$${amount ?? ''}`
+			} to @${recipient}`
+		};
+	}
+	if (parts[1] === 'watchlist') {
+		return {
+			action: method === 'DELETE' ? 'watchlist_remove' : 'watchlist_add',
+			summary: `${method === 'DELETE' ? 'Removed' : 'Added'} ${parts[2]} ${
+				method === 'DELETE' ? 'from' : 'to'
+			} watchlist`
+		};
+	}
+	if (parts[1] === 'hopium' && parts[4] === 'bet') {
+		const side = getBotActionField(body, 'side');
+		return {
+			action: 'hopium_bet',
+			summary: `Bet ${side === 'true' ? 'YES' : 'NO'}${
+				amount ? ` $${amount}` : ''
+			} on question ${parts[3]}`
+		};
+	}
+	if (parts[1] === 'season' && parts[2] === 'join') {
+		return { action: 'season_join', summary: 'Joined the active season' };
+	}
+	if (parts[1] === 'shop') {
+		const item = getBotActionField(body, 'tier') ?? getBotActionField(body, 'itemKey') ?? '';
+		return {
+			action: 'shop',
+			summary: `${methodLabel === 'delete' ? 'Changed' : 'Used'} shop item${item ? `: ${item}` : ''}`
+		};
+	}
+	if (parts[1] === 'rewards') return { action: 'reward_claim', summary: 'Claimed daily rewards' };
+	if (parts[1] === 'achievements') return { action: 'achievement_claim', summary: 'Claimed achievements' };
+
+	return { action: 'api_action', summary: `${method} ${path}` };
+}
+
+async function writeBotActivity(
+	bot: BotAccount,
+	activity: { action: string; summary: string },
+	success: boolean,
+	result?: string
+): Promise<void> {
+	try {
+		await db.insert(botActivityLog).values({
+			botUserId: bot.id,
+			botUsername: bot.username,
+			botName: bot.name,
+			action: activity.action,
+			summary: result ? `${activity.summary} — ${result}` : activity.summary,
+			success
+		});
+	} catch (logError) {
+		console.error(`Failed to write bot activity log for @${bot.username}:`, logError);
+	}
+}
+
 async function botApi<T = Record<string, unknown>>(
+	bot: BotAccount,
 	cookieHeader: string,
 	path: string,
-	options: { method?: string; body?: unknown } = {}
+	options: {
+		method?: string;
+		body?: unknown;
+		activity?: { action: string; summary: string };
+	} = {}
 ): Promise<T> {
 	if (!path.startsWith('/api/') || path.startsWith('//')) {
 		throw new Error(`Bot API path must be a local API route: ${path}`);
@@ -320,12 +463,19 @@ async function botApi<T = Record<string, unknown>>(
 	}
 
 	const method = options.method ?? 'GET';
-	const response = await fetch(url, {
-		method,
-		headers,
-		body,
-		signal: AbortSignal.timeout(30_000)
-	});
+	const activity = options.activity ?? describeBotAction(path, method, options.body);
+	let response: Response;
+	try {
+		response = await fetch(url, {
+			method,
+			headers,
+			body,
+			signal: AbortSignal.timeout(30_000)
+		});
+	} catch (requestError) {
+		await writeBotActivity(bot, activity, false, 'Request failed before receiving a response');
+		throw requestError;
+	}
 	const responseText = await response.text();
 	let result: unknown = null;
 	if (responseText) {
@@ -333,6 +483,7 @@ async function botApi<T = Record<string, unknown>>(
 			result = JSON.parse(responseText);
 		} catch {
 			if (response.ok) {
+				await writeBotActivity(bot, activity, false, 'The API returned an invalid response');
 				throw new Error(`Bot API ${method} ${path} returned a non-JSON response`);
 			}
 			result = responseText;
@@ -346,9 +497,11 @@ async function botApi<T = Record<string, unknown>>(
 				: typeof result === 'object' && result !== null && 'message' in result
 					? String(result.message)
 					: String(result).slice(0, 200);
+		await writeBotActivity(bot, activity, false, `Request failed with HTTP ${response.status}`);
 		throw new Error(`Bot API ${method} ${path} failed (${response.status}): ${errorMessage}`);
 	}
 
+	await writeBotActivity(bot, activity, true);
 	return result as T;
 }
 
@@ -461,7 +614,7 @@ async function getBotBalance(userId: number): Promise<number> {
 async function createCoin(bot: BotAccount, cookieHeader: string): Promise<boolean> {
 	if (bot.nextCoinAt.getTime() > Date.now()) return false;
 
-	const costs = await botApi<{ totalCost: number }>(cookieHeader, '/api/coin/create');
+	const costs = await botApi<{ totalCost: number }>(bot, cookieHeader, '/api/coin/create');
 	const balance = await getBotBalance(bot.id);
 	if (balance < costs.totalCost) {
 		await db
@@ -475,7 +628,7 @@ async function createCoin(bot: BotAccount, cookieHeader: string): Promise<boolea
 	const formData = new FormData();
 	formData.set('name', `${bot.prefix}Token${suffix}`);
 	formData.set('symbol', `${bot.prefix}${suffix}`);
-	const result = await botApi<{ coin: { symbol: string } }>(cookieHeader, '/api/coin/create', {
+	const result = await botApi<{ coin: { symbol: string } }>(bot, cookieHeader, '/api/coin/create', {
 		method: 'POST',
 		body: formData
 	});
@@ -488,7 +641,7 @@ async function createCoin(bot: BotAccount, cookieHeader: string): Promise<boolea
 	const availableAfterCreation = balance - costs.totalCost;
 	const investment = Math.min(1500, Math.floor(availableAfterCreation * 0.8));
 	if (investment >= 1) {
-		await botApi(cookieHeader, `/api/coin/${encodeURIComponent(result.coin.symbol)}/trade`, {
+		await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(result.coin.symbol)}/trade`, {
 			method: 'POST',
 			body: { type: 'BUY', amount: investment }
 		});
@@ -543,9 +696,13 @@ async function attemptRugPull(bot: BotAccount, cookieHeader: string): Promise<bo
 		const sellAmount = Math.min(quantity * 0.99, poolAmount * 0.99);
 		if (sellAmount <= 0.000001) continue;
 
-		await botApi(cookieHeader, `/api/coin/${encodeURIComponent(holding.symbol)}/trade`, {
+		await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(holding.symbol)}/trade`, {
 			method: 'POST',
-			body: { type: 'SELL', amount: sellAmount }
+			body: { type: 'SELL', amount: sellAmount },
+			activity: {
+				action: 'rug_pull',
+				summary: `Rug-pulled ${holding.symbol} by selling ${sellAmount} units`
+			}
 		});
 		await db
 			.update(botProfile)
@@ -586,7 +743,7 @@ async function tradeCoin(bot: BotAccount, cookieHeader: string): Promise<void> {
 			Number(holding.poolCoinAmount) * 0.9
 		);
 		if (amount > 0.000001) {
-			await botApi(cookieHeader, `/api/coin/${encodeURIComponent(holding.symbol)}/trade`, {
+			await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(holding.symbol)}/trade`, {
 				method: 'POST',
 				body: { type: 'SELL', amount }
 			});
@@ -619,7 +776,7 @@ async function tradeCoin(bot: BotAccount, cookieHeader: string): Promise<void> {
 	const amount = Math.min(randomBetween(10, 100), balance * 0.15);
 	if (amount < 1) return;
 
-	await botApi(cookieHeader, `/api/coin/${encodeURIComponent(coinToBuy.symbol)}/trade`, {
+	await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(coinToBuy.symbol)}/trade`, {
 		method: 'POST',
 		body: { type: 'BUY', amount }
 	});
@@ -632,29 +789,30 @@ async function playArcade(bot: BotAccount, cookieHeader: string): Promise<void> 
 	const game = randomInt(5);
 
 	if (game === 0) {
-		await botApi(cookieHeader, '/api/arcade/slots', { method: 'POST', body: { amount } });
+		await botApi(bot, cookieHeader, '/api/arcade/slots', { method: 'POST', body: { amount } });
 		return;
 	}
 	if (game === 1) {
-		await botApi(cookieHeader, '/api/arcade/dice', {
+		await botApi(bot, cookieHeader, '/api/arcade/dice', {
 			method: 'POST',
 			body: { selectedNumber: randomInt(1, 7), amount }
 		});
 		return;
 	}
 	if (game === 2) {
-		await botApi(cookieHeader, '/api/arcade/coinflip', {
+		await botApi(bot, cookieHeader, '/api/arcade/coinflip', {
 			method: 'POST',
 			body: { side: Math.random() < 0.5 ? 'heads' : 'tails', amount }
 		});
 		return;
 	}
 	if (game === 3) {
-		const started = await botApi<{ sessionToken: string }>(cookieHeader, '/api/arcade/mines/start', {
+		const started = await botApi<{ sessionToken: string }>(bot, cookieHeader, '/api/arcade/mines/start', {
 			method: 'POST',
 			body: { betAmount: amount, mineCount: randomInt(3, 7) }
 		});
 		const revealed = await botApi<{ hitMine: boolean }>(
+			bot,
 			cookieHeader,
 			'/api/arcade/mines/reveal',
 			{
@@ -663,7 +821,7 @@ async function playArcade(bot: BotAccount, cookieHeader: string): Promise<void> 
 			}
 		);
 		if (!revealed.hitMine) {
-			await botApi(cookieHeader, '/api/arcade/mines/cashout', {
+			await botApi(bot, cookieHeader, '/api/arcade/mines/cashout', {
 				method: 'POST',
 				body: { sessionToken: started.sessionToken }
 			});
@@ -671,11 +829,12 @@ async function playArcade(bot: BotAccount, cookieHeader: string): Promise<void> 
 		return;
 	}
 
-	const started = await botApi<{ sessionToken: string }>(cookieHeader, '/api/arcade/tower/start', {
+	const started = await botApi<{ sessionToken: string }>(bot, cookieHeader, '/api/arcade/tower/start', {
 		method: 'POST',
 		body: { betAmount: amount, difficulty: 'easy' }
 	});
 	const stepped = await botApi<{ hitBomb: boolean; status?: string }>(
+		bot,
 		cookieHeader,
 		'/api/arcade/tower/step',
 		{
@@ -687,7 +846,7 @@ async function playArcade(bot: BotAccount, cookieHeader: string): Promise<void> 
 		}
 	);
 	if (!stepped.hitBomb && stepped.status !== 'won') {
-		await botApi(cookieHeader, '/api/arcade/tower/cashout', {
+		await botApi(bot, cookieHeader, '/api/arcade/tower/cashout', {
 			method: 'POST',
 			body: { sessionToken: started.sessionToken }
 		});
@@ -710,7 +869,7 @@ async function commentOnCoin(bot: BotAccount, cookieHeader: string): Promise<voi
 
 	const target = coins[randomInt(coins.length)];
 	const content = COMMENT_TEMPLATES[randomInt(COMMENT_TEMPLATES.length)];
-	await botApi(cookieHeader, `/api/coin/${encodeURIComponent(target.symbol)}/comments`, {
+	await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(target.symbol)}/comments`, {
 		method: 'POST',
 		body: { content }
 	});
@@ -737,7 +896,7 @@ async function followAnotherBot(bot: BotAccount, cookieHeader: string): Promise<
 	const target = candidates.find((candidate) => !followedIds.has(candidate.id));
 	if (!target) return;
 
-	await botApi(cookieHeader, `/api/user/${encodeURIComponent(target.username)}/follow`, {
+	await botApi(bot, cookieHeader, `/api/user/${encodeURIComponent(target.username)}/follow`, {
 		method: 'POST'
 	});
 	await db
@@ -782,7 +941,7 @@ async function transferToAnotherBot(bot: BotAccount, cookieHeader: string): Prom
 		const price = Number(holding.currentPrice);
 		const amount = Math.min(Number(holding.quantity) * 0.1, 100 / price);
 		if (amount * price >= 10) {
-			await botApi(cookieHeader, '/api/transfer', {
+			await botApi(bot, cookieHeader, '/api/transfer', {
 				method: 'POST',
 				body: {
 					recipientUsername: recipient.username,
@@ -797,7 +956,7 @@ async function transferToAnotherBot(bot: BotAccount, cookieHeader: string): Prom
 
 	const amount = Math.min(25, balance * 0.05);
 	if (amount < 10) return;
-	await botApi(cookieHeader, '/api/transfer', {
+	await botApi(bot, cookieHeader, '/api/transfer', {
 		method: 'POST',
 		body: { recipientUsername: recipient.username, type: 'CASH', amount }
 	});
@@ -819,7 +978,7 @@ async function updateWatchlist(bot: BotAccount, cookieHeader: string): Promise<v
 		.where(eq(userWatchlist.userId, bot.id));
 	if (entries.length >= MAX_WATCHLIST_COINS) {
 		const watched = entries[randomInt(entries.length)];
-		await botApi(cookieHeader, `/api/watchlist/${encodeURIComponent(watched.symbol)}`, {
+		await botApi(bot, cookieHeader, `/api/watchlist/${encodeURIComponent(watched.symbol)}`, {
 			method: 'DELETE'
 		});
 		return;
@@ -831,7 +990,7 @@ async function updateWatchlist(bot: BotAccount, cookieHeader: string): Promise<v
 		.from(userWatchlist)
 		.where(and(eq(userWatchlist.userId, bot.id), eq(userWatchlist.coinId, target.id)))
 		.limit(1);
-	await botApi(cookieHeader, `/api/watchlist/${encodeURIComponent(target.symbol)}`, {
+	await botApi(bot, cookieHeader, `/api/watchlist/${encodeURIComponent(target.symbol)}`, {
 		method: entry ? 'DELETE' : 'POST'
 	});
 }
@@ -859,7 +1018,7 @@ async function placeHopiumBet(bot: BotAccount, cookieHeader: string): Promise<vo
 	const side = Number(question.totalYesAmount) <= Number(question.totalNoAmount);
 	const amount = Math.min(25, balance * 0.02);
 	if (amount < 0.01) return;
-	await botApi(cookieHeader, `/api/hopium/questions/${question.id}/bet`, {
+	await botApi(bot, cookieHeader, `/api/hopium/questions/${question.id}/bet`, {
 		method: 'POST',
 		body: { side, amount: Math.round(amount * 100) / 100 }
 	});
@@ -879,7 +1038,7 @@ async function enterSeason(bot: BotAccount, cookieHeader: string): Promise<void>
 		)
 		.limit(1);
 	if (entry || (await getBotBalance(bot.id)) < Number(activeSeason.rankedStake)) return;
-	await botApi(cookieHeader, '/api/season/join', { method: 'POST' });
+	await botApi(bot, cookieHeader, '/api/season/join', { method: 'POST' });
 }
 
 async function useShop(bot: BotAccount, cookieHeader: string): Promise<void> {
@@ -891,7 +1050,7 @@ async function useShop(bot: BotAccount, cookieHeader: string): Promise<void> {
 	if (!account) throw new Error(`Bot account ${bot.id} no longer exists`);
 
 	if (account.gems >= CRATE_TIERS.standard.cost) {
-		await botApi(cookieHeader, '/api/shop/crate', {
+		await botApi(bot, cookieHeader, '/api/shop/crate', {
 			method: 'POST',
 			body: { tier: 'standard' }
 		});
@@ -905,7 +1064,7 @@ async function useShop(bot: BotAccount, cookieHeader: string): Promise<void> {
 		.limit(20);
 	const color = inventory.find((item) => item.itemKey !== account.nameColor);
 	if (color) {
-		await botApi(cookieHeader, '/api/shop/equip', {
+		await botApi(bot, cookieHeader, '/api/shop/equip', {
 			method: 'POST',
 			body: { itemType: 'namecolor', itemKey: color.itemKey }
 		});
@@ -919,7 +1078,7 @@ async function claimAchievements(bot: BotAccount, cookieHeader: string): Promise
 		.where(and(eq(userAchievement.userId, bot.id), eq(userAchievement.claimed, false)))
 		.limit(1);
 	if (!unclaimed) return;
-	await botApi(cookieHeader, '/api/achievements/claim', {
+	await botApi(bot, cookieHeader, '/api/achievements/claim', {
 		method: 'POST',
 		body: { claimAll: true }
 	});
@@ -934,7 +1093,7 @@ async function performNormalAction(bot: BotAccount, cookieHeader: string): Promi
 	if (!account) throw new Error(`Bot account ${bot.id} no longer exists`);
 
 	if (!account.lastRewardClaim || Date.now() - account.lastRewardClaim.getTime() >= TWELVE_HOURS) {
-		await botApi(cookieHeader, '/api/rewards/claim', { method: 'POST' });
+		await botApi(bot, cookieHeader, '/api/rewards/claim', { method: 'POST' });
 		return;
 	}
 
@@ -1005,11 +1164,22 @@ export async function runBotTick(): Promise<void> {
 				if (await createCoin(bot, cookieHeader)) return;
 				await performNormalAction(bot, cookieHeader);
 			});
+			await writeBotActivity(
+				bot,
+				{ action: 'scheduled_turn', summary: 'Completed a scheduled bot activity cycle' },
+				true
+			);
 			await db
 				.update(botProfile)
 				.set({ actionCount: sql`${botProfile.actionCount} + 1` })
 				.where(eq(botProfile.userId, bot.id));
 		} catch (actionError) {
+			await writeBotActivity(
+				bot,
+				{ action: 'scheduled_turn', summary: 'Scheduled bot activity cycle failed' },
+				false,
+				actionError instanceof Error ? actionError.message.slice(0, 200) : 'Unknown error'
+			);
 			await db
 				.update(botProfile)
 				.set({
