@@ -141,6 +141,27 @@
       "when": 1796322000000,
       "tag": "0019_value_bot_markets_by_liquidity",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1796324400000,
+      "tag": "0020_standardize_coin_supply",
+      "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796324700000,
+      "tag": "0021_keep_coin_supply_fixed",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796325600000,
+      "tag": "0022_add_badges_cosmetics_and_passive_income",
+      "breakpoints": true
     }
   ]
 }

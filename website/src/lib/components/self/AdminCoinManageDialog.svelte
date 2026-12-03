@@ -2,6 +2,7 @@
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
+	import { FIXED_SUPPLY } from '$lib/data/constants';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 
@@ -14,13 +15,14 @@
 		isLocked: boolean;
 		tradingUnlocksAt: string | Date | null;
 		creatorId?: number | null;
-		initialSupply?: number | string;
-		circulatingSupply?: number | string;
 		marketCap?: number | string;
-		volume24h?: number | string;
-		change24h?: number | string;
+		volume24h?: number | string | null;
+		change24h?: number | string | null;
 		poolCoinAmount?: number | string;
+		poolCoinAmountExact?: string;
 		poolBaseCurrencyAmount?: number | string;
+		poolBaseCurrencyAmountExact?: string;
+		updatedAt?: string | Date;
 	}
 
 	let {
@@ -37,8 +39,6 @@
 	let symbol = $state('');
 	let creatorId = $state('');
 	let price = $state('');
-	let initialSupply = $state('');
-	let circulatingSupply = $state('');
 	let marketCap = $state('');
 	let volume24h = $state('');
 	let change24h = $state('');
@@ -50,6 +50,17 @@
 	let isLocked = $state(false);
 	let iconFile = $state<File | null>(null);
 	let saving = $state(false);
+	let expectedUpdatedAt = $state('');
+	let confirmation = $state('');
+	const panels = ['Details', 'Market', 'Listing'] as const;
+	let panel = $state<(typeof panels)[number]>('Details');
+
+	$effect(() => {
+		if (open) {
+			panel = 'Details';
+			confirmation = '';
+		}
+	});
 
 	const quantityPattern = /^\d{1,22}(?:\.\d{1,8})?$/;
 	const moneyPattern = /^\d{1,40}(?:\.\d{1,2})?$/;
@@ -67,9 +78,7 @@
 	);
 	let isValidSymbol = $derived(/^[A-Z0-9]{2,10}$/.test(symbol.trim().toUpperCase()));
 	let isValidFields = $derived(
-		(quantityPattern.test(initialSupply.trim()) &&
-			quantityPattern.test(circulatingSupply.trim()) &&
-			moneyPattern.test(marketCap.trim()) &&
+		(moneyPattern.test(marketCap.trim()) &&
 			moneyPattern.test(volume24h.trim()) &&
 			changePattern.test(change24h.trim()) &&
 			quantityPattern.test(poolCoinAmount.trim()) &&
@@ -86,7 +95,8 @@
 			.toISOString()
 			.slice(0, 16);
 	}
-	function formatNumeric(value: number | string | undefined, precision: number): string {
+	function formatNumeric(value: number | string | null | undefined, precision: number): string {
+		if (typeof value === 'string' && /^\d+(\.\d+)?$/.test(value)) return value;
 		if (value === undefined) return '0';
 		const numeric = Number(value);
 		return Number.isFinite(numeric) ? numeric.toFixed(precision) : String(value);
@@ -98,13 +108,12 @@
 			symbol = coin.symbol;
 			creatorId = coin.creatorId == null ? '' : String(coin.creatorId);
 			price = '';
-			initialSupply = formatNumeric(coin.initialSupply, 8);
-			circulatingSupply = formatNumeric(coin.circulatingSupply, 8);
+			expectedUpdatedAt = coin.updatedAt ? new Date(coin.updatedAt).toISOString() : '';
 			marketCap = formatNumeric(coin.marketCap, 2);
 			volume24h = formatNumeric(coin.volume24h, 2);
 			change24h = formatNumeric(coin.change24h, 4);
-			poolCoinAmount = formatNumeric(coin.poolCoinAmount, 8);
-			poolBaseCurrencyAmount = formatNumeric(coin.poolBaseCurrencyAmount, 8);
+			poolCoinAmount = formatNumeric(coin.poolCoinAmountExact ?? coin.poolCoinAmount, 8);
+			poolBaseCurrencyAmount = formatNumeric(coin.poolBaseCurrencyAmountExact ?? coin.poolBaseCurrencyAmount, 8);
 			iconKey = coin.icon ?? '';
 			tradingUnlocksAt = formatLocalDateTime(coin.tradingUnlocksAt);
 			isListed = coin.isListed;
@@ -113,12 +122,30 @@
 		}
 	});
 
+	async function deleteCoin() {
+		if (saving || confirmation !== coin.symbol) return;
+		saving = true;
+		try {
+			const response = await fetch(`/api/admin/coins/${encodeURIComponent(coin.symbol)}`, {
+				method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ confirmSymbol: confirmation })
+			});
+			const result = await response.json();
+			if (!response.ok) throw new Error(result.message || 'Could not delete coin');
+			open = false;
+			await onSuccess?.();
+			toast.success(result.alreadyDeleted ? `*${coin.symbol} was already deleted` : `*${coin.symbol} deleted. Paid $${result.paid} to ${result.recipients} account(s).`);
+		} catch (error) { toast.error((error as Error).message); }
+		finally { saving = false; }
+	}
+
 	async function save() {
 		if (!isValidName || !isValidSymbol || !isValidPrice || !isValidFields || saving) return;
 		saving = true;
 
 		const formData = new FormData();
 		formData.set('name', name.trim());
+		if (expectedUpdatedAt) formData.set('expectedUpdatedAt', expectedUpdatedAt);
 		formData.set('price', price.trim());
 		formData.set('isListed', String(isListed));
 		formData.set('lockAction', 'unchanged');
@@ -128,8 +155,6 @@
 			JSON.stringify({
 				symbol: symbol.trim().toUpperCase(),
 				creatorId: creatorId.trim() || null,
-				initialSupply: initialSupply.trim(),
-				circulatingSupply: circulatingSupply.trim(),
 				marketCap: marketCap.trim(),
 				volume24h: volume24h.trim(),
 				change24h: change24h.trim(),
@@ -152,6 +177,10 @@
 			const result = await response.json().catch(() => null);
 
 			if (!response.ok) {
+				if (response.status === 409) {
+					open = false;
+					await onSuccess?.();
+				}
 				toast.error(result?.message || 'Failed to update coin');
 				return;
 			}
@@ -176,8 +205,7 @@
 		<Dialog.Header>
 			<Dialog.Title>Manage *{coin.symbol}</Dialog.Title>
 			<Dialog.Description>
-				Edit the coin identity, creator, icon, listing, liquidity, supply, price metrics, and trading
-				lock. Symbol and reserve values are validated before saving.
+				Manage the coin’s details, liquidity, and listing status.
 			</Dialog.Description>
 		</Dialog.Header>
 		<form
@@ -187,7 +215,12 @@
 				void save();
 			}}
 		>
-			<section class="grid gap-3 sm:grid-cols-2">
+			<div class="bg-muted/60 flex flex-wrap gap-1 rounded-lg p-1" aria-label="Coin settings">
+				{#each panels as tab (tab)}
+					<Button type="button" variant={panel === tab ? 'default' : 'ghost'} size="sm" aria-pressed={panel === tab} onclick={() => (panel = tab)}>{tab}</Button>
+				{/each}
+			</div>
+			<section class="grid gap-3 sm:grid-cols-2" hidden={panel !== 'Details'}>
 				<div class="space-y-1">
 					<label for="admin-coin-name" class="text-sm font-medium">Name</label>
 					<Input id="admin-coin-name" bind:value={name} maxlength={255} disabled={saving} required />
@@ -214,7 +247,7 @@
 				</div>
 			</section>
 
-			<div class="space-y-1">
+			<div class="space-y-1" hidden={panel !== 'Market'}>
 				<label for="admin-coin-price" class="text-sm font-medium">Set exact price (BUSS)</label>
 				<Input
 					id="admin-coin-price"
@@ -229,10 +262,11 @@
 				</p>
 			</div>
 
-			<section class="grid gap-3 sm:grid-cols-2">
+			<p class="text-muted-foreground text-sm" hidden={panel !== 'Market'}>
+				Initial and circulating supply are fixed at {FIXED_SUPPLY.toLocaleString()} tokens.
+			</p>
+			<section class="grid gap-3 sm:grid-cols-2" hidden={panel !== 'Market'}>
 				{#each [
-					['initialSupply', 'Initial supply', initialSupply],
-					['circulatingSupply', 'Circulating supply', circulatingSupply],
 					['marketCap', 'Market cap', marketCap],
 					['volume24h', '24-hour volume', volume24h],
 					['change24h', '24-hour change (%)', change24h],
@@ -249,9 +283,7 @@
 							disabled={saving}
 							oninput={(event) => {
 								const next = event.currentTarget.value;
-								if (key === 'initialSupply') initialSupply = next;
-								else if (key === 'circulatingSupply') circulatingSupply = next;
-								else if (key === 'marketCap') marketCap = next;
+								if (key === 'marketCap') marketCap = next;
 								else if (key === 'volume24h') volume24h = next;
 								else if (key === 'change24h') change24h = next;
 								else if (key === 'poolCoinAmount') poolCoinAmount = next;
@@ -262,7 +294,7 @@
 				{/each}
 			</section>
 
-			<div class="space-y-2">
+			<div class="space-y-2" hidden={panel !== 'Details'}>
 				<label for="admin-coin-icon" class="text-sm font-medium">Upload replacement icon</label>
 				<input
 					id="admin-coin-icon"
@@ -275,7 +307,7 @@
 				<p class="text-muted-foreground text-xs">JPEG, PNG, GIF, or WebP; maximum 1 MB.</p>
 			</div>
 
-			<section class="space-y-3">
+			<section class="space-y-3" hidden={panel !== 'Listing'}>
 				<label class="flex items-center gap-2 text-sm">
 					<input type="checkbox" bind:checked={isListed} disabled={saving} />
 					List this coin
@@ -297,6 +329,15 @@
 				</div>
 			</section>
 
+			<section class="border-destructive/40 space-y-2 rounded-lg border p-3" hidden={panel !== 'Listing'}>
+				<h3 class="text-destructive text-sm font-semibold">Delete and settle market</h3>
+				<p class="text-muted-foreground text-xs">Closes trading permanently, pays holders from the remaining pool cash, and notifies them. Trade history stays available.</p>
+				<label for="confirm-coin-delete" class="block text-sm">Type {coin.symbol} to confirm</label>
+				<div class="flex gap-2">
+					<Input id="confirm-coin-delete" bind:value={confirmation} autocomplete="off" disabled={saving} />
+					<Button type="button" variant="destructive" disabled={saving || confirmation !== coin.symbol} onclick={deleteCoin}>Delete coin</Button>
+				</div>
+			</section>
 			<Dialog.Footer>
 				<Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
 				<Button

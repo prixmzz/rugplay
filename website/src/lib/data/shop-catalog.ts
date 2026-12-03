@@ -68,7 +68,34 @@ export const NAME_COLOR_CATALOG: NameColorItem[] = [
 	},
 ];
 
-export type CrateTierId = 'standard' | 'premium' | 'legendary' | 'mythic';
+export type CosmeticType = 'profiletitle' | 'avatarframe';
+export type ShopItemType = 'namecolor' | CosmeticType;
+export type CosmeticItem = Omit<NameColorItem, 'price'> & { type: CosmeticType };
+
+export const COSMETIC_CATALOG: CosmeticItem[] = [
+	{ type: 'profiletitle', key: 'dip-scout', label: 'Dip Scout', rarity: 'uncommon', classes: 'text-emerald-500' },
+	{ type: 'profiletitle', key: 'market-maker', label: 'Market Maker', rarity: 'rare', classes: 'text-blue-500' },
+	{ type: 'profiletitle', key: 'pool-keeper', label: 'Pool Keeper', rarity: 'epic', classes: 'text-purple-500' },
+	{ type: 'profiletitle', key: 'market-legend', label: 'Market Legend', rarity: 'legendary', classes: 'text-yellow-400' },
+	{ type: 'avatarframe', key: 'mint-ring', label: 'Mint Ring', rarity: 'uncommon', classes: 'ring-2 ring-emerald-400 ring-offset-2 ring-offset-background' },
+	{ type: 'avatarframe', key: 'tidal-ring', label: 'Tidal Ring', rarity: 'rare', classes: 'ring-2 ring-cyan-400 ring-offset-2 ring-offset-background' },
+	{ type: 'avatarframe', key: 'nova-ring', label: 'Nova Ring', rarity: 'epic', classes: 'ring-2 ring-violet-500 ring-offset-2 ring-offset-background' },
+	{ type: 'avatarframe', key: 'crown-ring', label: 'Crown Ring', rarity: 'legendary', classes: 'ring-2 ring-yellow-400 ring-offset-2 ring-offset-background' }
+];
+
+export const SHOP_ITEM_LABEL: Record<ShopItemType, string> = {
+	namecolor: 'name color', profiletitle: 'profile title', avatarframe: 'avatar frame'
+};
+
+export function getCosmetic(type: CosmeticType, key?: string | null) {
+	return COSMETIC_CATALOG.find((item) => item.type === type && item.key === key);
+}
+
+export function getRewardItems(type: Exclude<CrateRewardTier['type'], 'buss'>) {
+	return type === 'color' ? NAME_COLOR_CATALOG : COSMETIC_CATALOG.filter((item) => item.type === type);
+}
+
+export type CrateTierId = 'standard' | 'premium' | 'legendary' | 'mythic' | 'titles' | 'frames';
 
 export interface CrateTier {
 	id: CrateTierId;
@@ -82,7 +109,7 @@ export interface CrateTier {
 
 export interface CrateRewardTier {
 	weight: number;
-	type: 'buss' | 'color';
+	type: 'buss' | 'color' | CosmeticType;
 	min: number;
 	max: number;
 	rarity: Rarity | null;
@@ -146,6 +173,28 @@ export const CRATE_TIERS: Record<CrateTierId, CrateTier> = {
 			{ weight: 55, type: 'color', min: 20000, max: 20000, rarity: 'legendary', label: 'Legendary color + $20,000' },
 		],
 	},
+	titles: {
+		id: 'titles', label: 'Title Crate', description: 'Unlock new titles that appear on your profile.', cost: 300,
+		accent: '#0d9488', sprite: { idle: '/chests/chest2_idle.png', open: '/chests/chest2_open.png' },
+		rewards: [
+			{ weight: 15, type: 'buss', min: 1000, max: 2500, rarity: null, label: '$1,000–2,500' },
+			{ weight: 45, type: 'profiletitle', min: 100, max: 100, rarity: 'uncommon', label: 'Uncommon title + $100' },
+			{ weight: 25, type: 'profiletitle', min: 250, max: 250, rarity: 'rare', label: 'Rare title + $250' },
+			{ weight: 10, type: 'profiletitle', min: 500, max: 500, rarity: 'epic', label: 'Epic title + $500' },
+			{ weight: 5, type: 'profiletitle', min: 1000, max: 1000, rarity: 'legendary', label: 'Legendary title + $1,000' }
+		]
+	},
+	frames: {
+		id: 'frames', label: 'Frame Crate', description: 'Unlock rings and frames for your avatar.', cost: 500,
+		accent: '#8b5cf6', sprite: { idle: '/chests/chest3_idle.png', open: '/chests/chest3_open.png' },
+		rewards: [
+			{ weight: 10, type: 'buss', min: 2500, max: 4500, rarity: null, label: '$2,500–4,500' },
+			{ weight: 30, type: 'avatarframe', min: 200, max: 200, rarity: 'uncommon', label: 'Uncommon frame + $200' },
+			{ weight: 30, type: 'avatarframe', min: 350, max: 350, rarity: 'rare', label: 'Rare frame + $350' },
+			{ weight: 20, type: 'avatarframe', min: 750, max: 750, rarity: 'epic', label: 'Epic frame + $750' },
+			{ weight: 10, type: 'avatarframe', min: 1500, max: 1500, rarity: 'legendary', label: 'Legendary frame + $1,500' }
+		]
+	}
 };
 
 export const CRATE_COST = CRATE_TIERS.standard.cost;

@@ -269,8 +269,10 @@
 	}
 	function handlePriceUpdate(priceUpdate: PriceUpdate) {
 		if (coin && priceUpdate.coinSymbol === coinSymbol.toUpperCase()) {
+			if (coin.deletedAt && !priceUpdate.deletedAt) return;
 			const firstSwap = coin.poolQuoteOnly && priceUpdate.poolQuoteOnly === false;
-			if (coin.isBotMarket && priceUpdate.heldSupply !== undefined && coin.heldSupply !== priceUpdate.heldSupply) {
+			const justDeleted = priceUpdate.deletedAt && !coin.deletedAt;
+			if (priceUpdate.heldSupply !== undefined && coin.heldSupply !== priceUpdate.heldSupply) {
 				holdersRefreshKey += 1;
 			}
 
@@ -280,8 +282,10 @@
 				marketCap: priceUpdate.marketCap,
 				change24h: priceUpdate.change24h,
 				volume24h: priceUpdate.volume24h,
+				updatedAt: priceUpdate.updatedAt ?? coin.updatedAt,
 				poolQuoteOnly: priceUpdate.poolQuoteOnly ?? coin.poolQuoteOnly,
 				heldSupply: priceUpdate.heldSupply ?? coin.heldSupply,
+				...(priceUpdate.deletedAt && { deletedAt: priceUpdate.deletedAt, isListed: false, isLocked: true, tradingUnlocksAt: null }),
 				...(priceUpdate.poolCoinAmount !== undefined && {
 					poolCoinAmount: priceUpdate.poolCoinAmount,
 					poolCoinAmountExact: priceUpdate.poolCoinAmountExact
@@ -291,6 +295,10 @@
 					poolBaseCurrencyAmountExact: priceUpdate.poolBaseCurrencyAmountExact
 				})
 			};
+			if (justDeleted) {
+				void Promise.all([loadUserHolding(), fetchPortfolioSummary()]);
+				return;
+			}
 
 			if (firstSwap) {
 				void loadCoinData({ recreateChart: true });
@@ -709,7 +717,7 @@
 		userHolding={userHoldingExact}
 		onSuccess={handleTradeSuccess}
 	/>
-	{#if $USER_DATA?.isAdmin}
+	{#if $USER_DATA?.isAdmin && !coin.deletedAt}
 		<AdminCoinManageDialog
 			bind:open={adminManageOpen}
 			{coin}
@@ -749,12 +757,14 @@
 									● LIVE
 								</Badge>
 							{/if}
-							{#if isTradingLocked}
+							{#if isTradingLocked && !coin.deletedAt}
 								<Badge variant="secondary" class="text-xs">
 									🔒 LOCKED {countdown !== null ? formatCountdown(countdown) : ''}
 								</Badge>
 							{/if}
-							{#if !coin.isListed}
+							{#if coin.deletedAt}
+								<Badge variant="destructive">Deleted</Badge>
+							{:else if !coin.isListed}
 								<Badge variant="destructive">Delisted</Badge>
 							{/if}
 							<Button
@@ -771,7 +781,7 @@
 								/>
 								{watched ? 'Watching' : 'Watch'}
 							</Button>
-							{#if $USER_DATA?.isAdmin}
+							{#if $USER_DATA?.isAdmin && !coin.deletedAt}
 								<Button
 									variant="outline"
 									size="sm"
@@ -785,7 +795,9 @@
 					</div>
 				</div>
 				<div class="flex flex-col items-start gap-2 sm:items-end sm:text-right">
-					{#if coin.poolQuoteOnly}
+					{#if coin.deletedAt}
+						<p class="text-xl font-semibold">Market closed</p>
+					{:else if coin.poolQuoteOnly}
 						<p class="text-2xl font-bold sm:text-3xl">Untraded</p>
 						<p class="text-muted-foreground text-sm">Starting pool quote: ${formatPrice(coin.currentPrice)} per token</p>
 					{:else}
@@ -831,9 +843,28 @@
 					</HoverCard.Root>
 				</div>
 			{/if}
+			{#if coin.deletedAt}
+				<p class="bg-muted mt-4 rounded-lg p-3 text-sm">This market was deleted. Holders were paid from the remaining cash reserve and notified.</p>
+			{/if}
 		</header>
 
 		<div class="grid grid-cols-1 gap-6">
+			<div class="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Coin overview">
+				{#each [
+					{ label: coin.isBotMarket ? 'Holder value' : 'Market cap', value: formatMarketCap(coin.marketCap), detail: coin.isBotMarket ? 'Estimated sales after fees' : '', icon: MoneyBag02Icon },
+					{ label: 'Volume · 24h', value: formatMarketCap(coin.volume24h), detail: 'Cash traded', icon: Analytics01Icon },
+					{ label: 'Circulating supply', value: formatSupply(coin.circulatingSupply), detail: `of ${formatSupply(coin.initialSupply)} total, including pool tokens`, icon: Coins01Icon },
+					{ label: 'Price change · 24h', value: coin.poolQuoteOnly ? '—' : `${coin.change24h >= 0 ? '+' : ''}${Number(coin.change24h).toFixed(2)}%`, detail: coin.poolQuoteOnly ? 'No trades yet' : '', icon: coin.change24h >= 0 ? TradeUpIcon : TradeDownIcon }
+				] as metric (metric.label)}
+					<Card.Root class="gap-1.5 py-4">
+						<Card.Content class="px-4">
+							<p class="text-muted-foreground flex items-center gap-1.5 text-xs font-medium"><HugeiconsIcon icon={metric.icon} class="size-4 shrink-0" />{metric.label}</p>
+							<p class="mt-1 break-words font-mono text-lg font-semibold">{metric.value}</p>
+							{#if metric.detail}<p class="text-muted-foreground text-xs">{metric.detail}</p>{/if}
+						</Card.Content>
+					</Card.Root>
+				{/each}
+			</div>
 			<!-- Price Chart with Trading Actions -->
 			<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
 				<!-- Chart (2/3 width) -->
@@ -963,126 +994,20 @@
 							{/if}
 						</Card.Content>
 					</Card.Root>
-					<!-- Liquidity Pool -->
-					<Card.Root>
-						<Card.Content>
-							<div class="space-y-4">
-								<div>
-									<h4 class="mb-3 font-medium">Pool Composition</h4>
-									<div class="space-y-2">
-										<div class="flex justify-between">
-											<span class="text-muted-foreground text-sm">{coin.symbol}:</span>
-											<span class="font-mono text-sm">
-												{formatSupply(coin.poolCoinAmount)}
-											</span>
-										</div>
-										<div class="flex justify-between">
-											<span class="text-muted-foreground text-sm">Base Currency:</span>
-											<span class="font-mono text-sm">
-												${Number(coin.poolBaseCurrencyAmount).toLocaleString()}
-											</span>
-										</div>
-									</div>
-								</div>
-								<div>
-									<h4 class="mb-3 font-medium">Pool Stats</h4>
-									<div class="space-y-2">
-										<div class="flex justify-between">
-											<span class="text-muted-foreground text-sm">Total Liquidity:</span>
-											<span class="font-mono text-sm">
-												${(Number(coin.poolBaseCurrencyAmount) * 2).toLocaleString()}
-											</span>
-										</div>
-										<div class="flex justify-between">
-												<span class="text-muted-foreground text-sm">Pool quote per token:</span>
-											<span class="font-mono text-sm">${formatPrice(coin.currentPrice)}</span>
-										</div>
-									</div>
-								</div>
-							</div>
+					<Card.Root class="gap-3">
+						<Card.Header><Card.Title>Liquidity pool</Card.Title></Card.Header>
+						<Card.Content class="space-y-3 text-sm">
+							<dl class="space-y-2">
+								<div class="flex justify-between gap-2"><dt class="text-muted-foreground">Cash reserve</dt><dd class="font-mono">{formatMarketCap(coin.poolBaseCurrencyAmount)}</dd></div>
+								<div class="flex justify-between gap-2"><dt class="text-muted-foreground">Tokens in pool</dt><dd class="font-mono">{formatSupply(coin.poolCoinAmount)}</dd></div>
+								<div class="flex justify-between gap-2"><dt class="text-muted-foreground">Tokens held by players and bots</dt><dd class="font-mono">{formatSupply(coin.heldSupply ?? 0)}</dd></div>
+							</dl>
+							<p class="text-muted-foreground text-xs">Cash in the pool funds sales. <a href="/info" class="text-primary underline">How quotes work</a></p>
 						</Card.Content>
 					</Card.Root>
 					<!-- Top Holders -->
 					<TopHolders coinSymbol={coin.symbol} refreshKey={holdersRefreshKey} />
 				</div>
-			</div>
-
-			<!-- Statistics Grid -->
-			<div class="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-				<!-- Market Cap -->
-				<Card.Root class="gap-1">
-					<Card.Header>
-						<Card.Title class="flex items-center gap-2 text-sm font-medium">
-							<HugeiconsIcon icon={MoneyBag02Icon} class="h-4 w-4" />
-							{coin.isBotMarket ? 'Holder value' : 'Market Cap'}
-						</Card.Title>
-					</Card.Header>
-					<Card.Content>
-						<p class="text-xl font-bold">
-							{formatMarketCap(coin.marketCap)}
-						</p>
-						{#if coin.isBotMarket}
-							<p class="text-muted-foreground text-xs">Estimated proceeds after fees if all held tokens are sold together.</p>
-						{/if}
-					</Card.Content>
-				</Card.Root>
-
-				<!-- 24h Volume -->
-				<Card.Root class="gap-1">
-					<Card.Header>
-						<Card.Title class="flex items-center gap-2 text-sm font-medium">
-							<HugeiconsIcon icon={Analytics01Icon} class="h-4 w-4" />
-							24h Volume
-						</Card.Title>
-					</Card.Header>
-					<Card.Content>
-						<p class="text-xl font-bold">
-							{formatMarketCap(coin.volume24h)}
-						</p>
-					</Card.Content>
-				</Card.Root>
-
-				<!-- Circulating Supply -->
-				<Card.Root class="gap-1">
-					<Card.Header>
-						<Card.Title class="flex items-center gap-2 text-sm font-medium">
-							<HugeiconsIcon icon={Coins01Icon} class="h-4 w-4" />
-							{coin.isBotMarket ? 'Tokens held' : 'Circulating Supply'}
-						</Card.Title>
-					</Card.Header>
-					<Card.Content>
-						<p class="text-xl font-bold">
-							{formatSupply(coin.isBotMarket ? (coin.heldSupply ?? 0) : coin.circulatingSupply)}<span
-								class="text-muted-foreground block text-xs font-normal sm:ml-1 sm:inline sm:font-bold"
-							>
-								of {formatSupply(coin.initialSupply)} total
-							</span>
-						</p>
-					</Card.Content>
-				</Card.Root>
-
-				<!-- 24h Change -->
-				<Card.Root class="gap-1">
-					<Card.Header>
-						<Card.Title class="text-sm font-medium">24h Change</Card.Title>
-					</Card.Header>
-					<Card.Content>
-						{#if coin.poolQuoteOnly}
-							<p class="text-muted-foreground text-sm">No trades yet</p>
-						{:else}
-							<div class="flex items-center gap-2">
-								{#if coin.change24h >= 0}
-									<HugeiconsIcon icon={TradeUpIcon} class="h-4 w-4 text-green-500" />
-								{:else}
-									<HugeiconsIcon icon={TradeDownIcon} class="h-4 w-4 text-red-500" />
-								{/if}
-								<Badge variant={coin.change24h >= 0 ? 'success' : 'destructive'} class="text-sm">
-									{coin.change24h >= 0 ? '+' : ''}{Number(coin.change24h).toFixed(2)}%
-								</Badge>
-							</div>
-						{/if}
-					</Card.Content>
-				</Card.Root>
 			</div>
 
 			<!-- Comments Section -->

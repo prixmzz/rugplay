@@ -5,6 +5,8 @@
 	import { ACHIEVEMENTS } from '$lib/data/achievements';
 	import { NAME_COLOR_CATALOG } from '$lib/data/shop-catalog';
 	import { toast } from 'svelte-sonner';
+	import { Badge } from '$lib/components/ui/badge';
+	import type { CustomBadge } from '$lib/types/user-profile';
 
 	const profileFields: Array<{ key: string; label: string; multiline?: boolean }> = [
 		{ key: 'name', label: 'Display name' },
@@ -64,6 +66,14 @@
 	let ownedColors = $state<string[]>([]);
 	let loading = $state(false);
 	let saving = $state(false);
+	let loadedUserId = $state<number | null>(null);
+	let originalText: Record<string, string> = {};
+	let originalFlags: Record<string, boolean> = {};
+	const panels = ['Profile', 'Balances', 'Access', 'Rewards'] as const;
+	let panel = $state<(typeof panels)[number]>('Profile');
+	let badgeCatalog = $state<CustomBadge[]>([]);
+	let assignedBadges = $state<number[]>([]);
+	let assigningBadge = $state(false);
 
 	function toLocalDateTime(value: unknown): string {
 		if (typeof value !== 'string' || !value) return '';
@@ -74,11 +84,19 @@
 			.slice(0, 16);
 	}
 
-	async function loadUser() {
+	async function loadUser(id: number, signal: AbortSignal) {
 		loading = true;
+		loadedUserId = null;
+		badgeCatalog = [];
+		assignedBadges = [];
+		panel = 'Profile';
 		try {
-			const response = await fetch(`/api/admin/users/${userId}`);
+			const [response, badgesResponse] = await Promise.all([
+				fetch(`/api/admin/users/${id}`, { signal }),
+				fetch(`/api/admin/users/${id}/badges`, { signal })
+			]);
 			const result = await response.json().catch(() => null);
+			if (signal.aborted) return;
 			if (!response.ok) {
 				toast.error(result?.message || 'Failed to load user details');
 				return;
@@ -100,6 +118,8 @@
 			booleanDraft = Object.fromEntries(
 				booleanFields.map((field) => [field.key, record[field.key] === true])
 			);
+			originalText = { ...textDraft };
+			originalFlags = { ...booleanDraft };
 			ownedAchievements = (result.achievements ?? []).map(
 				(entry: { id: string }) => entry.id
 			);
@@ -110,33 +130,59 @@
 			revokeAchievements = '';
 			grantColors = '';
 			revokeColors = '';
+			if (badgesResponse.ok) {
+				const result = await badgesResponse.json();
+				if (signal.aborted) return;
+				badgeCatalog = result.badges;
+				assignedBadges = result.assigned.map((badge: CustomBadge) => badge.id);
+			}
+			loadedUserId = id;
 		} catch {
-			toast.error('Failed to load user details');
+			if (!signal.aborted) toast.error('Failed to load user details');
 		} finally {
-			loading = false;
+			if (!signal.aborted) loading = false;
 		}
 	}
 
 	$effect(() => {
-		if (open) void loadUser();
+		if (!open) return;
+		const controller = new AbortController();
+		void loadUser(userId, controller.signal);
+		return () => controller.abort();
 	});
+
+	async function setBadge(id: number, assigned: boolean) {
+		const account = userId;
+		assigningBadge = true;
+		try {
+			const response = await fetch(`/api/admin/users/${account}/badges`, {
+				method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ badgeId: id, assigned })
+			});
+			if (!response.ok) throw new Error((await response.json()).message || 'Could not update badge');
+			if (userId !== account) return;
+			assignedBadges = assigned ? [...assignedBadges, id] : assignedBadges.filter((badge) => badge !== id);
+			await onSuccess?.();
+			toast.success(assigned ? 'Badge assigned' : 'Badge removed');
+		} catch (error) { toast.error((error as Error).message); }
+		finally { assigningBadge = false; }
+	}
 
 	function splitIds(value: string): string[] {
 		return [...new Set(value.split(',').map((entry) => entry.trim()).filter(Boolean))];
 	}
 
 	async function save() {
-		if (saving || loading) return;
+		if (saving || loading || loadedUserId !== userId) return;
 		saving = true;
 
 		try {
-			const updates: Record<string, string | boolean | null> = {
-				...textDraft,
-				...booleanDraft,
-				lastRewardClaim: textDraft.lastRewardClaim
-					? new Date(textDraft.lastRewardClaim).toISOString()
-					: null
-			};
+			const updates: Record<string, string | boolean | null> = Object.fromEntries([
+				...Object.entries(textDraft).filter(([key, value]) => originalText[key] !== value),
+				...Object.entries(booleanDraft).filter(([key, value]) => originalFlags[key] !== value)
+			]);
+			if ('lastRewardClaim' in updates) {
+				updates.lastRewardClaim = textDraft.lastRewardClaim ? new Date(textDraft.lastRewardClaim).toISOString() : null;
+			}
 			const response = await fetch(`/api/admin/users/${userId}`, {
 				method: 'PATCH',
 				headers: { 'Content-Type': 'application/json' },
@@ -181,7 +227,7 @@
 
 		{#if loading}
 			<p class="text-muted-foreground py-8 text-center">Loading user details...</p>
-		{:else}
+		{:else if loadedUserId === userId}
 			<form
 				class="space-y-6"
 				onsubmit={(event) => {
@@ -189,6 +235,12 @@
 					void save();
 				}}
 			>
+				<div class="bg-muted/60 flex flex-wrap gap-1 rounded-lg p-1" aria-label="Account settings">
+					{#each panels as tab (tab)}
+						<Button type="button" variant={panel === tab ? 'default' : 'ghost'} size="sm" aria-pressed={panel === tab} onclick={() => (panel = tab)}>{tab}</Button>
+					{/each}
+				</div>
+				{#if panel === 'Profile'}
 				<section class="space-y-3">
 					<h3 class="font-semibold">Profile and account</h3>
 					<div class="grid gap-3 sm:grid-cols-2">
@@ -215,6 +267,7 @@
 					</div>
 				</section>
 
+				{:else if panel === 'Balances'}
 				<section class="space-y-3">
 					<h3 class="font-semibold">Balances and gameplay records</h3>
 					<div class="grid gap-3 sm:grid-cols-2">
@@ -234,6 +287,7 @@
 					</div>
 				</section>
 
+				{:else if panel === 'Access'}
 				<section class="space-y-3">
 					<h3 class="font-semibold">Roles and badges</h3>
 					<div class="grid gap-2 sm:grid-cols-2">
@@ -251,6 +305,21 @@
 					</div>
 				</section>
 
+				{:else}
+				<section class="space-y-3">
+					<h3 class="font-semibold">Custom badges</h3>
+					<div class="divide-y rounded-lg border px-3">
+						{#each badgeCatalog as badge (badge.id)}
+							{@const assigned = assignedBadges.includes(badge.id)}
+							<div class="flex items-center justify-between gap-2 py-2">
+								<Badge variant="outline" style={`border-color:${badge.color}`}>{badge.icon} {badge.name}</Badge>
+								<Button type="button" variant="outline" size="sm" disabled={assigningBadge || saving} onclick={() => setBadge(badge.id, !assigned)}>{assigned ? 'Remove' : 'Assign'}</Button>
+							</div>
+						{:else}
+							<p class="text-muted-foreground p-2 text-sm">No badges yet. <a href="/admin/badges" class="text-primary underline">Create one</a>.</p>
+						{/each}
+					</div>
+				</section>
 				<section class="space-y-3">
 					<h3 class="font-semibold">Grant or revoke rewards</h3>
 					<p class="text-muted-foreground text-xs">
@@ -313,6 +382,7 @@
 						{/each}
 					</datalist>
 				</section>
+				{/if}
 
 				<Dialog.Footer>
 					<Button type="button" variant="outline" onclick={() => (open = false)}>Cancel</Button>
@@ -321,6 +391,8 @@
 					</Button>
 				</Dialog.Footer>
 			</form>
+		{:else}
+			<p class="text-muted-foreground py-8 text-center">User details could not be loaded.</p>
 		{/if}
 	</Dialog.Content>
 </Dialog.Root>

@@ -13,7 +13,7 @@
 		ChartColumnIcon,
 		FullScreenIcon,
 	} from '@hugeicons/core-free-icons';
-	import { formatChange, formatValue } from '$lib/utils';
+	import { formatChange, formatPrice, formatValue } from '$lib/utils';
 	import { allTradesStore } from '$lib/stores/websocket';
 	import { Button } from '$lib/components/ui/button';
 	import SEO from '$lib/components/self/SEO.svelte';
@@ -118,7 +118,7 @@
 						<div class="font-semibold text-lg mb-2">*${coin.symbol}</div>
 						<div class="text-sm text-muted-foreground mb-1">${coin.name}</div>
 						<div class="space-y-1 text-xs">
-							<div>Price: <span class="font-mono">${formatValue(coin.currentPrice)}</span></div>
+							<div>Price: <span class="font-mono">$${formatPrice(coin.currentPrice)}</span></div>
 							<div>${coin.isBotMarket ? 'Holder value' : 'Market Cap'}: <span class="font-mono">${formatValue(coin.marketCap)}</span></div>
 							<div>24h Volume: <span class="font-mono">${formatValue(coin.volume24h)}</span></div>
 							<div>24h Change: <span class="font-mono" style="color: ${changeColor}">${formatChange(coin.priceChange24h)}</span></div>

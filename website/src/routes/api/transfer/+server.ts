@@ -165,14 +165,16 @@ export const POST: RequestHandler = async ({ request }) => {
                 const normalizedSymbol = coinSymbol!.toUpperCase();
 
                 const [coinData] = await tx
-                    .select({ id: coin.id, symbol: coin.symbol, name: coin.name, currentPrice: coin.currentPrice })
+                    .select({ id: coin.id, symbol: coin.symbol, name: coin.name, currentPrice: coin.currentPrice, deletedAt: coin.deletedAt })
                     .from(coin)
                     .where(eq(coin.symbol, normalizedSymbol))
+                    .for('no key update')
                     .limit(1);
 
                 if (!coinData) {
                     throw error(404, 'Coin not found');
                 }
+                if (coinData.deletedAt) throw error(400, 'Deleted coins cannot be transferred');
 
                 const coinPrice = Number(coinData.currentPrice) || 0;
                 const estimatedValue = transferredAmount * coinPrice;

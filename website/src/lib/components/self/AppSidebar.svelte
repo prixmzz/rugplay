@@ -68,10 +68,11 @@
 			{ title: 'Shop', url: '/shop', icon: ShoppingBasket01Icon },
 			{ title: 'Achievements', url: '/achievements', icon: Award05Icon },
 			{ title: 'Portfolio', url: '/portfolio', icon: Briefcase01Icon },
+			{ title: 'Earn', url: '/earn', icon: Coins02Icon },
 			{ title: 'Treemap', url: '/treemap', icon: Analytics01Icon },
 			{ title: 'Create coin', url: '/coin/create', icon: Coins02Icon },
 			{ title: 'Notifications', url: '/notifications', icon: Notification01Icon },
-			{ title: 'About', url: '/about', icon: InformationCircleIcon }
+			{ title: 'Info', url: '/info', icon: InformationCircleIcon }
 		]
 	};
 	type MenuButtonProps = HTMLAttributes<HTMLAnchorElement | HTMLButtonElement>;

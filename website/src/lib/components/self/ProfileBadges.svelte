@@ -48,10 +48,15 @@
 
 </script>
 
-<div class="flex items-center gap-1">
+<div class="flex flex-wrap items-center gap-1">
 	{#if user.isBot}
 		<Badge variant="outline" class="border-violet-500/50 text-violet-500 {badgeClass}">BOT</Badge>
 	{/if}
+	{#each user.customBadges ?? [] as badge (badge.id)}
+		<Badge variant="outline" class={badgeClass} style={`border-color: ${badge.color}`} title={badge.description || badge.name}>
+			<span aria-hidden="true">{badge.icon}</span> {badge.name}
+		</Badge>
+	{/each}
 	{#if showId}
 		<SilentBadge icon={HashtagIcon} class="text-muted-foreground {badgeClass}" text="#{user.id} to join" />
 	{/if}

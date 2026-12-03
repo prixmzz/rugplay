@@ -6,6 +6,7 @@ export type User = {
     username: string;
     email: string;
     isAdmin: boolean;
+    isBot?: boolean;
     image: string;
     isBanned: boolean;
     banReason: string | null;

@@ -4,7 +4,7 @@ import { db } from '$lib/server/db';
 import { coin, user, priceHistory } from '$lib/server/db/schema';
 import { eq, count } from 'drizzle-orm';
 import { uploadCoinIcon, deleteObject } from '$lib/server/s3';
-import { BOT_INITIAL_LIQUIDITY, FIXED_SUPPLY, STARTING_PRICE, INITIAL_LIQUIDITY, MAX_FILE_SIZE, getCreationFee } from '$lib/data/constants';
+import { BOT_INITIAL_LIQUIDITY, FIXED_SUPPLY, INITIAL_LIQUIDITY, MAX_FILE_SIZE, getCreationFee } from '$lib/data/constants';
 import { isNameAppropriate } from '$lib/server/moderation';
 import { checkAndAwardAchievements } from '$lib/server/achievements';
 import { formatTradeAmount, parseTradeAmount } from '$lib/utils/swap';
@@ -113,7 +113,6 @@ export async function POST({ request }) {
     let createdCoin: any;
     let creationFee = 0;
     let liquidityDeposit = INITIAL_LIQUIDITY;
-    let supply = FIXED_SUPPLY;
 
     try {
         await db.transaction(async (tx) => {
@@ -139,10 +138,8 @@ export async function POST({ request }) {
                 .where(eq(coin.creatorId, userId));
 
             creationFee = getCreationFee(Number(coinsCreated));
-            if (userData.isBot) {
-                liquidityDeposit = BOT_INITIAL_LIQUIDITY;
-                supply = Math.round(liquidityDeposit / STARTING_PRICE);
-            }
+            liquidityDeposit = userData.isBot ? BOT_INITIAL_LIQUIDITY : INITIAL_LIQUIDITY;
+            const startingPrice = (liquidityDeposit / FIXED_SUPPLY).toFixed(8);
             const totalCost = creationFee + liquidityDeposit;
             const cost = parseTradeAmount(totalCost)!;
 
@@ -163,11 +160,11 @@ export async function POST({ request }) {
                 symbol: normalizedSymbol,
                 icon: iconKey ?? (userData.isBot ? `https://api.dicebear.com/9.x/shapes/svg?seed=${normalizedSymbol}` : null),
                 creatorId: userId,
-                initialSupply: supply.toString(),
-                circulatingSupply: supply.toString(),
-                currentPrice: STARTING_PRICE.toString(),
+                initialSupply: FIXED_SUPPLY.toString(),
+                circulatingSupply: FIXED_SUPPLY.toString(),
+                currentPrice: startingPrice,
                 marketCap: userData.isBot ? '0' : liquidityDeposit.toString(),
-                poolCoinAmount: supply.toString(),
+                poolCoinAmount: FIXED_SUPPLY.toString(),
                 poolBaseCurrencyAmount: liquidityDeposit.toString(),
                 tradingUnlocksAt: new Date(Date.now() + 60 * 1000), // 1 minute from now
                 isLocked: true
@@ -177,7 +174,7 @@ export async function POST({ request }) {
 
             await tx.insert(priceHistory).values({
                 coinId: newCoin.id,
-                price: STARTING_PRICE.toString()
+                price: newCoin.currentPrice
             });
         });
     } catch (e) {
@@ -200,8 +197,8 @@ export async function POST({ request }) {
         },
         feePaid: creationFee,
         liquidityDeposited: liquidityDeposit,
-        initialPrice: STARTING_PRICE,
-        supply,
+        initialPrice: Number(createdCoin.currentPrice),
+        supply: FIXED_SUPPLY,
         message: "Coin created! All tokens are in the liquidity pool. Buy some if you want to hold them."
     });
 }

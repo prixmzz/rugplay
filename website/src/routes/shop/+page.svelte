@@ -10,13 +10,18 @@
 	import SEO from '$lib/components/self/SEO.svelte';
 	import { USER_DATA } from '$lib/stores/user-data';
 	import { GEMS_BALANCE } from '$lib/stores/gems';
+	import { fetchPortfolioSummary } from '$lib/stores/portfolio-data';
 	import {
 		NAME_COLOR_CATALOG,
+		COSMETIC_CATALOG,
 		CRATE_TIERS,
+		getCosmetic,
+		getRewardItems,
+		SHOP_ITEM_LABEL,
 		RARITY_LABEL,
 		RARITY_CLASS,
 	} from '$lib/data/shop-catalog';
-	import type { CrateTierId, CrateTier, Rarity } from '$lib/data/shop-catalog';
+	import type { CrateTierId, CrateTier, CosmeticType, ShopItemType, Rarity } from '$lib/data/shop-catalog';
 	import confetti from 'canvas-confetti';
 	import { playSound, showConfetti, showSchoolPrideCannons } from '$lib/utils';
 	import { volumeSettings } from '$lib/stores/volume-settings';
@@ -58,13 +63,11 @@
 	// Inventory state
 	let ownedColors = $state<string[]>([]);
 	let equippedColor = $state<string | null>(null);
+	let ownedCosmetics = $state<Array<{ itemType: ShopItemType; itemKey: string }>>([]);
+	let equippedCosmetics = $state<Record<CosmeticType, string | null>>({ profiletitle: null, avatarframe: null });
+	let equipping = $state(false);
 
-	const CRATE_LIST: CrateTier[] = [
-		CRATE_TIERS.standard,
-		CRATE_TIERS.premium,
-		CRATE_TIERS.legendary,
-		CRATE_TIERS.mythic,
-	];
+	const CRATE_LIST = Object.values(CRATE_TIERS);
 	let cycleBackground: HTMLAudioElement | null = null;
 
 	onMount(async () => {
@@ -81,24 +84,33 @@
 			const data = await res.json();
 			ownedColors = data.nameColors ?? [];
 			GEMS_BALANCE.set(data.gems ?? 0);
-			equippedColor = $USER_DATA?.nameColor ?? null;
+			equippedColor = data.equipped?.namecolor ?? null;
+			equippedCosmetics = { profiletitle: data.equipped?.profiletitle ?? null, avatarframe: data.equipped?.avatarframe ?? null };
+			ownedCosmetics = (data.items ?? []).filter((item: { itemType: ShopItemType }) => item.itemType !== 'namecolor');
 		}
 	}
 
 	async function handleEquipColor(key: string | null) {
-		const res = await fetch('/api/shop/equip', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ itemType: 'namecolor', itemKey: key }),
-		});
-		if (res.ok) {
-			equippedColor = key;
+		await equip('namecolor', key);
+	}
+
+	async function equip(itemType: ShopItemType, itemKey: string | null) {
+		if (equipping) return;
+		equipping = true;
+		try {
+			const res = await fetch('/api/shop/equip', {
+				method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemType, itemKey })
+			});
+			if (!res.ok) {
+				const result = await res.json();
+				throw new Error(result.error ?? result.message ?? 'Could not equip item');
+			}
+			if (itemType === 'namecolor') equippedColor = itemKey;
+			else equippedCosmetics[itemType] = itemKey;
 			haptic.trigger('light');
-			toast.success(key ? 'Color equipped!' : 'Color unequipped');
-		} else {
-			const data = await res.json();
-			toast.error(data.error ?? 'Failed to equip');
-		}
+			toast.success(itemKey ? 'Item equipped' : 'Item unequipped');
+		} catch (error) { toast.error((error as Error).message); }
+		finally { equipping = false; }
 	}
 
 	function requestOpenLootbox(tierId: CrateTierId) {
@@ -180,7 +192,7 @@
 					pool.push({ label: `$${amt.toLocaleString()}`, classes: 'text-green-500' });
 				}
 			} else if (reward.rarity) {
-				for (const color of NAME_COLOR_CATALOG.filter(c => c.rarity === reward.rarity)) {
+				for (const color of getRewardItems(reward.type).filter(c => c.rarity === reward.rarity)) {
 					pool.push({ label: color.label, classes: color.classes, style: color.style });
 				}
 			}
@@ -192,9 +204,14 @@
 		if (reward.type === 'buss') {
 			return { label: `$${reward.bussAmount.toFixed(2)}`, classes: 'text-green-500' };
 		}
-		const c = reward.colorKey ? NAME_COLOR_CATALOG.find(x => x.key === reward.colorKey) : null;
+		const c = rewardItem(reward);
 		if (c) return { label: c.label, classes: c.classes, style: c.style };
 		return { label: `$${(reward.bussAmount ?? 0).toFixed(2)}`, classes: 'text-green-500' };
+	}
+
+	function rewardItem(reward: any) {
+		if (reward.itemType === 'profiletitle' || reward.itemType === 'avatarframe') return getCosmetic(reward.itemType, reward.itemKey);
+		return NAME_COLOR_CATALOG.find((item) => item.key === reward.colorKey);
 	}
 
 	function shuffleArray<T>(arr: T[]): T[] {
@@ -211,8 +228,9 @@
 	const CYCLE_TICKS_PER_STAGE = 14; // ~1.4s per stage
 	const CYCLE_PITCHES = [1.0, 1.15, 1.3, 1.5, 1.75];
 
-	function getRarityStagePool(rarityIdx: number): CycleItem[] {
-		return NAME_COLOR_CATALOG
+	function getRarityStagePool(tier: CrateTier, rarityIdx: number): CycleItem[] {
+		const category = tier.rewards.find((reward) => reward.type !== 'buss')?.type;
+		return (category && category !== 'buss' ? getRewardItems(category) : [])
 			.filter(c => c.rarity === RARITY_ORDER[rarityIdx])
 			.map(c => ({ label: c.label, classes: c.classes, style: c.style }));
 	}
@@ -234,7 +252,8 @@
 		const allPool = shuffleArray(generateCyclePool(tier));
 		const stagePools: CycleItem[][] = [allPool];
 		for (const rarity of stageRarities) {
-			stagePools.push(shuffleArray(getRarityStagePool(RARITY_ORDER.indexOf(rarity))));
+			const items = getRarityStagePool(tier, RARITY_ORDER.indexOf(rarity));
+			stagePools.push(items.length ? shuffleArray(items) : allPool);
 		}
 
 		const flatItems: CycleItem[] = [];
@@ -334,32 +353,32 @@
 		lootboxPhase = 'opening';
 		playSound('chest');
 
-		const fetchPromise = fetch('/api/shop/crate', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ tier: tierId }),
-		});
-
-		await new Promise(r => setTimeout(r, 1200));
-
-		const res = await fetchPromise;
-		const data = await res.json();
-
-		if (res.ok) {
+		try {
+			const [res] = await Promise.all([
+				fetch('/api/shop/crate', {
+					method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: tierId })
+				}),
+				new Promise(resolve => setTimeout(resolve, 1200))
+			]);
+			const data = await res.json();
+			if (!res.ok) throw new Error(data.error ?? data.message ?? 'Failed to open crate');
 			lootboxResult = data.reward;
 			GEMS_BALANCE.set(data.newGems);
 			if (data.reward.type === 'color' && data.reward.colorKey) {
 				ownedColors = [...ownedColors, data.reward.colorKey];
 			}
+			if (data.reward.type === 'cosmetic' && data.reward.itemKey) {
+				ownedCosmetics = [...ownedCosmetics, { itemType: data.reward.itemType, itemKey: data.reward.itemKey }];
+			}
+			void fetchPortfolioSummary();
 
 			spotlightColor = tier.accent;
 			startCycling(tier, data.reward);
-		} else {
-			toast.error(data.error ?? 'Failed to open lootbox');
+		} catch (error) {
+			toast.error((error as Error).message);
 			haptic.trigger('error');
-			lootboxPhase = 'idle';
-		}
-		openingBox = false;
+			resetLootbox();
+		} finally { openingBox = false; }
 	}
 
 	function resetLootbox() {
@@ -469,9 +488,7 @@
 							<!-- Content layer on top -->
 							<div class="lootbox-content">
 								{#if lootboxPhase === 'reveal' && lootboxResult}
-									{@const colorItem = lootboxResult.colorKey
-										? NAME_COLOR_CATALOG.find(c => c.key === lootboxResult.colorKey)
-										: null}
+									{@const colorItem = rewardItem(lootboxResult)}
 									<div class="reveal-item flex flex-col items-center gap-2">
 										{#if lootboxResult.type === 'buss'}
 											<div class="rounded-lg bg-black/40 px-5 py-3">
@@ -480,10 +497,10 @@
 										{:else if colorItem}
 											<div class="rounded-lg bg-black/40 px-5 py-3">
 												<p class="text-4xl font-bold {colorItem.classes}" style={colorItem.style ?? ''}>
-													{lootboxResult.colorLabel ?? lootboxResult.colorKey}
+															{colorItem.label}
 												</p>
 											</div>
-											<p class="text-sm capitalize {lootboxResult.colorRarity === 'legendary' ? 'text-black dark:text-black font-semibold' : 'text-muted-foreground'}">{lootboxResult.colorRarity} name color</p>
+													<p class="text-sm capitalize {lootboxResult.colorRarity === 'legendary' ? 'text-black dark:text-black font-semibold' : 'text-muted-foreground'}">{lootboxResult.colorRarity} {SHOP_ITEM_LABEL[(lootboxResult.itemType ?? 'namecolor') as ShopItemType]}</p>
 											{#if lootboxResult.bussAmount > 0}
 												<p class="text-sm text-green-500">+${lootboxResult.bussAmount.toFixed(2)}</p>
 											{/if}
@@ -553,7 +570,7 @@
 	<section>
 		<div class="mb-5">
 			<h2 class="text-xl font-bold">Crates</h2>
-			<p class="text-muted-foreground text-sm">Open crates to win name colors and bonuses</p>
+			<p class="text-muted-foreground text-sm">Open crates for name colors, profile titles, avatar frames, and cash bonuses.</p>
 		</div>
 		{#if !$USER_DATA}
 			<div class="py-16 text-center">
@@ -561,7 +578,7 @@
 				<Button onclick={() => goto('/')}>Sign In</Button>
 			</div>
 		{:else}
-			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+			<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				{#each CRATE_LIST as tier}
 				<button
 					class="lootbox-card group relative flex flex-col items-center rounded-xl border text-left transition-all
@@ -618,7 +635,7 @@
 	<section>
 		<div class="mb-5">
 			<h2 class="text-xl font-bold">Inventory</h2>
-			<p class="text-muted-foreground text-sm">All unlockable name colors</p>
+			<p class="text-muted-foreground text-sm">Equip the cosmetics you’ve unlocked.</p>
 		</div>
 		{#if $USER_DATA && equippedColor}
 			<div class="mb-4 flex items-center justify-between rounded-lg border px-4 py-3">
@@ -655,6 +672,25 @@
 				{/each}
 			</Card.Content>
 		</Card.Root>
+		<div class="mt-4 grid gap-4 md:grid-cols-2">
+			{#each (['profiletitle', 'avatarframe'] as const) as type (type)}
+				<Card.Root class="gap-3">
+					<Card.Header><Card.Title>{type === 'profiletitle' ? 'Profile titles' : 'Avatar frames'}</Card.Title></Card.Header>
+					<Card.Content class="divide-y">
+						{#each COSMETIC_CATALOG.filter((item) => item.type === type) as item (item.key)}
+							{@const isOwned = ownedCosmetics.some((owned) => owned.itemType === item.type && owned.itemKey === item.key)}
+							{@const equipped = equippedCosmetics[type] === item.key}
+							<div class="flex items-center justify-between gap-2 px-1 py-3">
+								<span class="rounded-md px-1.5 py-0.5 text-sm font-medium {item.classes}">{item.label}</span>
+								{#if isOwned && $USER_DATA}
+									<Button size="sm" variant={equipped ? 'default' : 'outline'} disabled={equipping} onclick={() => equip(type, equipped ? null : item.key)}>{equipped ? 'Unequip' : 'Equip'}</Button>
+								{:else}<span class="text-muted-foreground text-xs">Locked</span>{/if}
+							</div>
+						{/each}
+					</Card.Content>
+				</Card.Root>
+			{/each}
+		</div>
 	</section>
 </div>
 

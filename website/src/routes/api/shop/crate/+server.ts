@@ -3,12 +3,10 @@ import { db } from '$lib/server/db';
 import { user, userInventory } from '$lib/server/db/schema';
 import { eq, and, sql } from 'drizzle-orm';
 import { json, error } from '@sveltejs/kit';
-import { NAME_COLOR_CATALOG, CRATE_TIERS } from '$lib/data/shop-catalog';
+import { CRATE_TIERS, getRewardItems } from '$lib/data/shop-catalog';
 import type { Rarity, CrateTierId, CrateRewardTier } from '$lib/data/shop-catalog';
 import type { RequestHandler } from './$types';
 import { checkAndAwardAchievements } from '$lib/server/achievements';
-
-const VALID_TIERS = new Set<CrateTierId>(['standard', 'premium', 'legendary', 'mythic']);
 
 function rollCrate(rewards: CrateRewardTier[]): { tierIndex: number } {
 	const totalWeight = rewards.reduce((s, r) => s + r.weight, 0);
@@ -21,12 +19,13 @@ function rollCrate(rewards: CrateRewardTier[]): { tierIndex: number } {
 	return { tierIndex: 0 };
 }
 
-function randomColorByRarity(
+function randomItemByRarity(
+	catalog: ReturnType<typeof getRewardItems>,
 	rarity: Rarity,
 	ownedKeys: string[]
 ): { key: string; actualRarity: Rarity } | null {
 	// Try the requested rarity first
-	const pool = NAME_COLOR_CATALOG.filter((c) => c.rarity === rarity && !ownedKeys.includes(c.key));
+	const pool = catalog.filter((c) => c.rarity === rarity && !ownedKeys.includes(c.key));
 	if (pool.length > 0) {
 		return { key: pool[Math.floor(Math.random() * pool.length)].key, actualRarity: rarity };
 	}
@@ -35,7 +34,7 @@ function randomColorByRarity(
 	const fallbackOrder: Rarity[] = ['epic', 'rare', 'legendary', 'uncommon'];
 	for (const fallbackRarity of fallbackOrder) {
 		if (fallbackRarity === rarity) continue;
-		const fallbackPool = NAME_COLOR_CATALOG.filter(
+		const fallbackPool = catalog.filter(
 			(c) => c.rarity === fallbackRarity && !ownedKeys.includes(c.key)
 		);
 		if (fallbackPool.length > 0) {
@@ -58,10 +57,10 @@ export const POST: RequestHandler = async ({ request }) => {
 	if (!session?.user) throw error(401, 'Unauthorized');
 
 	const userId = Number(session.user.id);
-	const body = await request.json();
-	const tierId = (body as { tier?: string }).tier ?? 'standard';
+	const body = await request.json().catch(() => null);
+	const tierId = body?.tier ?? 'standard';
 
-	if (!VALID_TIERS.has(tierId as CrateTierId)) {
+	if (typeof tierId !== 'string' || !Object.hasOwn(CRATE_TIERS, tierId)) {
 		return json({ error: 'Invalid crate tier' }, { status: 400 });
 	}
 
@@ -82,12 +81,6 @@ export const POST: RequestHandler = async ({ request }) => {
 		if (!userData) throw new Error('User not found');
 		if (userData.gems < lootboxTier.cost)
 			return { error: `Not enough Gems. Need ${lootboxTier.cost} Gems to open.` };
-
-		const ownedItems = await tx.query.userInventory.findMany({
-			where: and(eq(userInventory.userId, userId), eq(userInventory.itemType, 'namecolor')),
-			columns: { itemKey: true }
-		});
-		const ownedKeys = ownedItems.map((i) => i.itemKey);
 
 		const { tierIndex } = rollCrate(lootboxTier.rewards);
 		const reward = lootboxTier.rewards[tierIndex];
@@ -112,17 +105,24 @@ export const POST: RequestHandler = async ({ request }) => {
 				.where(eq(user.id, userId));
 			return {
 				reward: { type: 'buss' as const, bussAmount },
-				newGems: userData.gems - lootboxTier.cost
+				newGems: userData.gems - lootboxTier.cost,
+				cratesOpened: userData.cratesOpened + 1
 			};
 		}
 
-		const colorResult = randomColorByRarity(reward.rarity!, ownedKeys);
+		const itemType = reward.type === 'color' ? 'namecolor' : reward.type;
+		const catalog = getRewardItems(reward.type);
+		const ownedItems = await tx.query.userInventory.findMany({
+			where: and(eq(userInventory.userId, userId), eq(userInventory.itemType, itemType)),
+			columns: { itemKey: true }
+		});
+		const itemResult = randomItemByRarity(catalog, reward.rarity!, ownedItems.map((item) => item.itemKey));
 		const bussConsolation = reward.min;
 
-		if (colorResult) {
+		if (itemResult) {
 			await tx
 				.insert(userInventory)
-				.values({ userId, itemType: 'namecolor', itemKey: colorResult.key })
+				.values({ userId, itemType, itemKey: itemResult.key })
 				.onConflictDoNothing();
 		}
 
@@ -134,17 +134,20 @@ export const POST: RequestHandler = async ({ request }) => {
 			})
 			.where(eq(user.id, userId));
 
-		const colorItem = NAME_COLOR_CATALOG.find((c) => c.key === colorResult?.key);
+		const item = catalog.find((item) => item.key === itemResult?.key);
 		return {
 			reward: {
-				type: 'color' as const,
-				colorKey: colorResult?.key ?? null,
-				colorLabel: colorItem?.label ?? null,
-				colorRarity: colorResult?.actualRarity ?? reward.rarity,
+				type: reward.type === 'color' ? 'color' as const : 'cosmetic' as const,
+				itemType,
+				itemKey: item?.key ?? null,
+				itemLabel: item?.label ?? null,
+				...(reward.type === 'color' && { colorKey: item?.key ?? null, colorLabel: item?.label ?? null }),
+				colorRarity: itemResult?.actualRarity ?? reward.rarity,
 				bussAmount: bussConsolation,
-				alreadyOwned: !colorResult
+				alreadyOwned: !itemResult
 			},
-			newGems: userData.gems - lootboxTier.cost
+			newGems: userData.gems - lootboxTier.cost,
+			cratesOpened: userData.cratesOpened + 1
 		};
 	});
 
@@ -152,7 +155,7 @@ export const POST: RequestHandler = async ({ request }) => {
 		return json({ error: result.error }, { status: 400 });
 	}
 
-	checkAndAwardAchievements(userId, ['shop'], { cratesOpened: (result as any).cratesOpened });
+	void checkAndAwardAchievements(userId, ['shop'], { cratesOpened: result.cratesOpened });
 
 	return json(result);
 };

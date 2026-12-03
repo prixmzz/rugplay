@@ -114,7 +114,7 @@ async function initializeScheduler() {
                     console.error('Bot scheduler tick failed:', error);
                 });
                 tickBots();
-                botInterval = setInterval(tickBots, 15 * 1000);
+                botInterval = setInterval(tickBots, 12 * 1000);
             }
 
             // Cleanup on process exit
@@ -201,6 +201,7 @@ export const handle: Handle = async ({ event, resolve }) => {
                     username: user.username,
                     email: user.email,
                     isAdmin: user.isAdmin,
+                    isBot: user.isBot,
                     image: user.image,
                     isBanned: user.isBanned,
                     banReason: user.banReason,
@@ -237,6 +238,7 @@ export const handle: Handle = async ({ event, resolve }) => {
                     username: userRecord.username,
                     email: userRecord.email,
                     isAdmin: userRecord.isAdmin || false,
+                    isBot: userRecord.isBot,
                     image: userRecord.image || '',
                     isBanned: userRecord.isBanned || false,
                     banReason: userRecord.banReason,

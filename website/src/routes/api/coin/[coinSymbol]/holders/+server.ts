@@ -2,7 +2,7 @@ import type { RequestEvent } from './$types';
 import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { coin, userPortfolio, user } from '$lib/server/db/schema';
-import { and, eq, desc, gt } from 'drizzle-orm';
+import { and, asc, eq, desc, gt, sql } from 'drizzle-orm';
 import { validateSearchParams } from '$lib/utils/validation';
 import { parseTradeAmount, quoteSwap, tradeAmountNumber } from '$lib/utils/swap';
 
@@ -43,12 +43,14 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
                 username: user.username,
                 name: user.name,
                 image: user.image,
+                isBot: user.isBot,
+                totalHolders: sql<number>`count(*) over ()`.mapWith(Number),
                 quantity: userPortfolio.quantity
             })
             .from(userPortfolio)
             .innerJoin(user, eq(userPortfolio.userId, user.id))
             .where(and(eq(userPortfolio.coinId, coinData.id), gt(userPortfolio.quantity, '0')))
-            .orderBy(desc(userPortfolio.quantity))
+            .orderBy(desc(userPortfolio.quantity), asc(userPortfolio.userId))
             .limit(limit);
 
         const totalCirculating = Number(coinData.circulatingSupply);
@@ -71,6 +73,7 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
                 username: holder.username,
                 name: holder.name,
                 image: holder.image,
+                isBot: holder.isBot,
                 quantity,
                 percentage,
                 liquidationValue
@@ -79,7 +82,7 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
 
         return json({
             coinSymbol: coinData.symbol,
-            totalHolders: holders.length,
+            totalHolders: holders[0]?.totalHolders ?? 0,
             circulatingSupply: totalCirculating,
             poolInfo: {
                 coinAmount: poolCoinAmount,

@@ -6,6 +6,7 @@
 	import DataTable from '$lib/components/self/DataTable.svelte';
 	import ProfileBadges from '$lib/components/self/ProfileBadges.svelte';
 	import UserName from '$lib/components/self/UserName.svelte';
+	import { getCosmetic } from '$lib/data/shop-catalog';
 	import ProfileSkeleton from '$lib/components/self/skeletons/ProfileSkeleton.svelte';
 	import SEO from '$lib/components/self/SEO.svelte';
 	import { getPublicUrl, formatPrice, formatValue, formatQuantity, formatDate } from '$lib/utils';
@@ -631,7 +632,7 @@
 				<div class="flex flex-col gap-4 sm:flex-row sm:items-start">
 					<!-- Avatar -->
 					<div class="flex-shrink-0">
-						<Avatar.Root class="size-20 sm:size-24">
+						<Avatar.Root class="size-20 sm:size-24 {getCosmetic('avatarframe', profileData.profile.avatarFrame)?.classes ?? ''}">
 							<Avatar.Image
 								src={getPublicUrl(profileData.profile.image)}
 								alt={profileData.profile.name}
@@ -652,6 +653,10 @@
 								<ProfileBadges user={profileData.profile} />
 							</div>
 							<p class="text-muted-foreground truncate text-lg">@{profileData.profile.username}</p>
+							{#if getCosmetic('profiletitle', profileData.profile.profileTitle)}
+								{@const title = getCosmetic('profiletitle', profileData.profile.profileTitle)!}
+								<p class="mt-0.5 text-sm font-semibold {title.classes}">{title.label}</p>
+							{/if}
 						</div>
 
 						{#if profileData.profile.bio}

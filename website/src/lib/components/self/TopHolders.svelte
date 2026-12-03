@@ -4,6 +4,7 @@
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
 	import { Badge } from '$lib/components/ui/badge';
+	import { Button } from '$lib/components/ui/button';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { UserGroupIcon } from '@hugeicons/core-free-icons';
 	import { goto } from '$app/navigation';
@@ -18,6 +19,7 @@
 		username: string;
 		name: string;
 		image: string | null;
+		isBot: boolean;
 		quantity: number;
 		percentage: number;
 		liquidationValue: number;
@@ -41,10 +43,9 @@
 	let holdersData = $state<HoldersData | null>(null);
 	let modalOpen = $state(false);
 
-	async function fetchHolders() {
-		const symbol = coinSymbol;
+	async function fetchHolders(symbol: string, signal: AbortSignal) {
 		try {
-			const response = await fetch(`/api/coin/${symbol}/holders?limit=50`);
+			const response = await fetch(`/api/coin/${encodeURIComponent(symbol)}/holders?limit=50`, { signal });
 
 			if (!response.ok) {
 				if (response.status === 404) {
@@ -54,12 +55,13 @@
 			}
 
 			const result = await response.json();
-			if (symbol === coinSymbol) holdersData = result;
+			if (!signal.aborted && symbol === coinSymbol) holdersData = result;
 		} catch (e) {
+			if (signal.aborted) return;
 			console.error('Failed to fetch holders:', e);
 			if (symbol === coinSymbol) toast.error('Failed to load top holders');
 		} finally {
-			if (symbol === coinSymbol) loading = false;
+			if (!signal.aborted && symbol === coinSymbol) loading = false;
 		}
 	}
 
@@ -83,7 +85,12 @@
 
 		loadedSymbol = symbol;
 		loadedRefreshKey = key;
-		fetchHolders();
+		const controller = new AbortController();
+		const timer = setTimeout(() => void fetchHolders(symbol, controller.signal), loading ? 0 : 250);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
 	});
 
 	let holdersColumns = $derived([
@@ -100,7 +107,7 @@
 			render: (value: any, row: any) => ({
 				component: 'user',
 				image: row.image,
-				name: row.name || 'Anonymous',
+				name: `${row.name || 'Anonymous'}${row.isBot ? ' · Bot' : ''}`,
 				username: row.username
 			})
 		},
@@ -124,7 +131,7 @@
 		},
 		{
 			key: 'liquidationValue',
-			label: 'Value',
+			label: 'Est. sale',
 			class: 'w-[23%] min-w-[90px] font-mono font-medium',
 			sortable: true,
 			defaultSort: 'desc' as const,
@@ -133,14 +140,14 @@
 	]);
 </script>
 
-<Card.Root
-	class="gap-2 {holdersData && holdersData.holders.length > 3
-		? 'hover:bg-card/90 cursor-pointer transition-colors'
-		: ''}"
-	onclick={() => holdersData && holdersData.holders.length > 3 && (modalOpen = true)}
->
+<Card.Root class="gap-3">
 	<Card.Header>
-		<Card.Title class="flex items-center gap-2">Top Holders</Card.Title>
+		<div class="flex items-center justify-between gap-2">
+			<Card.Title>Top holders</Card.Title>
+			{#if holdersData?.totalHolders}
+				<Button variant="ghost" size="sm" onclick={() => (modalOpen = true)}>View all ({holdersData.totalHolders})</Button>
+			{/if}
+		</div>
 	</Card.Header>
 	<Card.Content class="relative">
 		{#if loading}
@@ -159,8 +166,8 @@
 			<div class="space-y-3">
 				{#each holdersData.holders.slice(0, 3) as holder}
 					<div class="flex items-center gap-2">
-						<div
-							class="flex min-w-0 flex-1 cursor-pointer items-center gap-3 border-none bg-transparent p-0 text-left"
+						<a href={`/user/${encodeURIComponent(holder.username)}`}
+							class="flex min-w-0 flex-1 items-center gap-3 hover:underline"
 						>
 							<Avatar.Root class="h-8 w-8 flex-shrink-0">
 								<Avatar.Image
@@ -172,14 +179,15 @@
 								</Avatar.Fallback>
 							</Avatar.Root>
 							<div class="min-w-0 flex-1">
-								<p class="truncate text-sm font-medium">
-									{holder.name || 'Anonymous'}
-								</p>
+								<div class="flex items-center gap-1.5">
+									<p class="truncate text-sm font-medium">{holder.name || 'Anonymous'}</p>
+									{#if holder.isBot}<Badge variant="outline" class="shrink-0 text-[10px]">Bot</Badge>{/if}
+								</div>
 								<p class="text-muted-foreground truncate text-xs">
 									@{holder.username}
 								</p>
 							</div>
-						</div>
+						</a>
 
 						<div class="flex flex-shrink-0 items-center gap-1.5 text-right">
 							<div class="hidden sm:block">
@@ -201,11 +209,6 @@
 			</div>
 		{/if}
 
-		{#if holdersData && holdersData.holders.length > 3}
-			<div
-				class="from-card/80 pointer-events-none absolute inset-0 bg-gradient-to-t via-transparent to-transparent"
-			></div>
-		{/if}
 	</Card.Content>
 </Card.Root>
 

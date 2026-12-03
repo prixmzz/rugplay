@@ -4,6 +4,7 @@ import { user, coin, transaction, userPortfolio } from '$lib/server/db/schema';
 import { eq, desc, sql, count, gte } from 'drizzle-orm';
 import { getUserTrophies, getBestTrophy } from '$lib/server/seasons';
 import { holdingValue, isBotMarket, poolQuoteOnly } from '$lib/server/market-value';
+import { getAssignedBadges } from '$lib/server/custom-badges';
 
 export async function GET({ params }) {
     const { userId } = params;
@@ -33,6 +34,8 @@ export async function GET({ params }) {
                 arcadeWins: true,
                 arcadeLosses: true,
                 nameColor: true,
+                profileTitle: true,
+                avatarFrame: true,
                 founderBadge: true,
             }
         });
@@ -45,7 +48,7 @@ export async function GET({ params }) {
 
         const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
         const within24h = gte(transaction.timestamp, twentyFourHoursAgo);
-        const [createdCoins, portfolioHoldings, recentTransactions, transactionStats, seasonTrophies, { bestTrophy, trophyCount }] = await Promise.all([
+        const [createdCoins, portfolioHoldings, recentTransactions, transactionStats, seasonTrophies, { bestTrophy, trophyCount }, customBadges] = await Promise.all([
         db
             .select({
                 id: coin.id,
@@ -113,7 +116,8 @@ export async function GET({ params }) {
             .from(transaction)
             .where(eq(transaction.userId, actualUserId)),
             getUserTrophies(actualUserId),
-            getBestTrophy(actualUserId)
+             getBestTrophy(actualUserId),
+             getAssignedBadges(actualUserId)
         ]);
 
         const holdingsValue = portfolioHoldings.reduce((total, holding) => total + Number(holding.value), 0);
@@ -141,6 +145,7 @@ export async function GET({ params }) {
         return json({
             profile: {
                 ...userProfile,
+                customBadges,
                 baseCurrencyBalance,
                 totalPortfolioValue,
                 bestTrophy,

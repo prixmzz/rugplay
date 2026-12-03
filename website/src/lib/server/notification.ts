@@ -20,6 +20,17 @@ export async function createNotification(
         link
     });
 
+    await publishNotification(userId, type, title, message, link, extras);
+}
+
+export async function publishNotification(
+    userId: string,
+    type: NotificationType,
+    title: string,
+    message: string,
+    link?: string,
+    extras?: Record<string, unknown>,
+): Promise<void> {
     try {
         const channel = `notifications:${userId}`;
 

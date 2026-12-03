@@ -135,7 +135,8 @@ export const POST: RequestHandler = async ({ params, request }) => {
                 poolCoinAmount: Number(poolCoinAmountExact),
                 poolBaseCurrencyAmount: Number(poolBaseCurrencyAmountExact),
                 poolCoinAmountExact,
-                poolBaseCurrencyAmountExact
+                poolBaseCurrencyAmountExact,
+                updatedAt: now.toISOString()
             },
             tradeData: {
                 id: trade.id,

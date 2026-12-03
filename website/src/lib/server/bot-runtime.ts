@@ -4,7 +4,7 @@ import { CRATE_TIERS } from '$lib/data/shop-catalog';
 import { twr_difficulty_config } from '$lib/utils';
 import { auth } from '$lib/auth';
 import { db } from '$lib/server/db';
-import { MAX_WATCHLIST_COINS } from '$lib/data/constants';
+import { FIXED_SUPPLY, MAX_WATCHLIST_COINS } from '$lib/data/constants';
 import { formatTradeAmount, parseTradeAmount, quoteSwap, tradeAmountNumber } from '$lib/utils/swap';
 import {
 	botActivityLog,
@@ -26,6 +26,7 @@ const DAY = 24 * 60 * 60 * 1000;
 const BOT_AVATAR_PATH = '/icons/bot-avatar.svg';
 const STOCK_COIN_ICON_PATH = '/icons/stock-coin.svg';
 const STOCK_LIQUIDITY = 100;
+const FOUNDER_BUY_AMOUNT = 4;
 const CASH_RESERVE = parseTradeAmount(100)!;
 const MIN_TRADE_CASH = parseTradeAmount(1)!;
 const MAX_TRADE_CASH = parseTradeAmount(150)!;
@@ -33,10 +34,10 @@ const MAX_TRADE_CASH = parseTradeAmount(150)!;
 const POOL_ORDER_DIVISOR = 25n;
 
 // --- Activity tuning -------------------------------------------------------
-const MAX_BOTS_PER_TICK = 6;
+const MAX_BOTS_PER_TICK = 9;
 /** Delay between a bot's turns. */
-const MIN_ACTION_DELAY = 30_000;
-const MAX_ACTION_DELAY = 150_000;
+const MIN_ACTION_DELAY = 25_000;
+const MAX_ACTION_DELAY = 90_000;
 /** Minimum time between a bot's social actions (comment/follow). */
 const SOCIAL_COOLDOWN = 2 * 60 * 60 * 1000;
 
@@ -75,7 +76,19 @@ const BOT_SEEDS = [
 	{ username: 'rugplay_bot_intern', name: 'Unpaid Intern Bot', prefix: 'INTN' },
 	{ username: 'rugplay_bot_influencer', name: 'Influencer Bot', prefix: 'INFL' },
 	{ username: 'rugplay_bot_arbitrage', name: 'Arbitrage Annie Bot', prefix: 'ARBI' },
-	{ username: 'rugplay_bot_paperhands', name: 'Paper Hands Bot', prefix: 'PAPR' }
+	{ username: 'rugplay_bot_paperhands', name: 'Paper Hands Bot', prefix: 'PAPR' },
+	{ username: 'rugplay_bot_swing', name: 'Swing Scout Bot', prefix: 'SWNG' },
+	{ username: 'rugplay_bot_checkers', name: 'Checkers Bot', prefix: 'CHEK' },
+	{ username: 'rugplay_bot_bluechip', name: 'Blue Chip Bot', prefix: 'BLUE' },
+	{ username: 'rugplay_bot_paddles', name: 'Paddles Bot', prefix: 'PADL' },
+	{ username: 'rugplay_bot_tick', name: 'Tick Tock Bot', prefix: 'TICK' },
+	{ username: 'rugplay_bot_sprout', name: 'Sprout Bot', prefix: 'SPRT' },
+	{ username: 'rugplay_bot_signal', name: 'Signal Bot', prefix: 'SIGL' },
+	{ username: 'rugplay_bot_atlas', name: 'Atlas Bot', prefix: 'ATLS' },
+	{ username: 'rugplay_bot_harbor', name: 'Harbor Bot', prefix: 'HBR' },
+	{ username: 'rugplay_bot_breakout', name: 'Breakout Bot', prefix: 'BRKO' },
+	{ username: 'rugplay_bot_pivot', name: 'Pivot Bot', prefix: 'PIVT' },
+	{ username: 'rugplay_bot_stash', name: 'Stash Bot', prefix: 'STSH' }
 ] as const;
 
 // [ticker, name, basePrice, domain used for the real-world icon]
@@ -581,11 +594,9 @@ const STOCK_TUPLES: ReadonlyArray<readonly [string, string, number, string]> = [
 	['VIX', 'Volatility Index', 15, 'cboe.com']
 ];
 
-const STOCK_SEEDS = STOCK_TUPLES.map(([ticker, name, basePrice, domain]) => ({
+const STOCK_SEEDS = STOCK_TUPLES.map(([ticker, name, , domain]) => ({
 	ticker,
 	name,
-	basePrice,
-	domain,
 	icon: iconForDomain(domain)
 }));
 const COMMENT_TEMPLATES = [
@@ -751,23 +762,28 @@ async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
 
 	const tickers = STOCK_SEEDS.map((stock) => stock.ticker);
 	const [markets, tracked] = await Promise.all([
-		db.select({ id: coin.id, symbol: coin.symbol, name: coin.name, icon: coin.icon, creatorId: coin.creatorId })
+		db.select({ id: coin.id, symbol: coin.symbol, name: coin.name, icon: coin.icon, creatorId: coin.creatorId, currentPrice: coin.currentPrice })
 			.from(coin).where(inArray(coin.symbol, tickers)),
 		db.select({ ticker: stockTracker.ticker, coinId: stockTracker.coinId }).from(stockTracker)
 	]);
 	const existingMarkets = new Map(markets.map((market) => [market.symbol, market]));
 	const registered = new Map(tracked.map((stock) => [stock.ticker, stock.coinId]));
 	const legacyIssuer = bots.find((bot) => bot.username === BOT_SEEDS[0].username)?.id;
+	const supply = FIXED_SUPPLY.toString();
+	const initialPrice = (STOCK_LIQUIDITY / FIXED_SUPPLY).toFixed(8);
 
 	for (const [index, stock] of STOCK_SEEDS.entries()) {
 		try {
 			const existingCoin = existingMarkets.get(stock.ticker);
 			const registeredCoinId = registered.get(stock.ticker);
-			const reference = stock.basePrice.toFixed(8);
 
 			if (existingCoin) {
 				const legacyStock = existingCoin.creatorId === legacyIssuer && existingCoin.name === stock.name;
 				if (!registeredCoinId && legacyStock) {
+					const [firstPrice] = await db.select({ price: priceHistory.price }).from(priceHistory)
+						.where(eq(priceHistory.coinId, existingCoin.id))
+						.orderBy(asc(priceHistory.timestamp), asc(priceHistory.id)).limit(1);
+					const reference = firstPrice?.price ?? existingCoin.currentPrice;
 					await db.insert(stockTracker).values({
 						ticker: stock.ticker, coinId: existingCoin.id, basePrice: reference, referencePrice: reference
 					}).onConflictDoNothing();
@@ -781,8 +797,6 @@ async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
 			if (registeredCoinId) continue;
 
 			const issuerId = bots[index % bots.length].id;
-			const supply = (STOCK_LIQUIDITY / stock.basePrice).toFixed(8);
-			const initialPrice = (STOCK_LIQUIDITY / Number(supply)).toFixed(8);
 			const now = new Date();
 			await db.transaction(async (tx) => {
 				const [issuer] = await tx.select({ balance: user.baseCurrencyBalance }).from(user)
@@ -817,7 +831,7 @@ async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
 				await tx.update(user).set({ baseCurrencyBalance: formatTradeAmount(balance - deposit), updatedAt: now })
 					.where(eq(user.id, issuerId));
 				await tx.insert(stockTracker).values({
-					ticker: stock.ticker, coinId: newCoin.id, basePrice: reference, referencePrice: reference
+					ticker: stock.ticker, coinId: newCoin.id, basePrice: initialPrice, referencePrice: initialPrice
 				});
 				await tx.insert(priceHistory).values({
 					coinId: newCoin.id,
@@ -1088,9 +1102,14 @@ async function createCoin(bot: BotAccount, cookieHeader: string): Promise<boolea
 	const formData = new FormData();
 	formData.set('name', `${bot.prefix}Token${suffix}`);
 	formData.set('symbol', `${bot.prefix}${suffix}`);
-	await botApi(bot, cookieHeader, '/api/coin/create', {
+	const launch = await botApi<{ coin: { symbol: string }; liquidityDeposited: number }>(bot, cookieHeader, '/api/coin/create', {
 		method: 'POST',
 		body: formData
+	});
+	const amount = Math.min(FOUNDER_BUY_AMOUNT, launch.liquidityDeposited / 25);
+	await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(launch.coin.symbol)}/trade`, {
+		method: 'POST',
+		body: { type: 'BUY', amount }
 	});
 	return true;
 }
@@ -1201,7 +1220,7 @@ async function tradeCoin(bot: BotAccount, cookieHeader: string): Promise<void> {
 		...marketFields,
 		quantity: userPortfolio.quantity,
 		lastBuyPrice: sql<string | null>`(
-			select ${transaction.pricePerCoin} from ${transaction}
+			select ${transaction.totalBaseCurrencyAmount} / nullif(${transaction.quantity}, 0) from ${transaction}
 			where ${transaction.userId} = ${bot.id} and ${transaction.coinId} = ${userPortfolio.coinId}
 				and ${transaction.type} = 'BUY'
 			order by ${transaction.timestamp} desc, ${transaction.id} desc limit 1
@@ -1259,7 +1278,7 @@ async function tradeCoin(bot: BotAccount, cookieHeader: string): Promise<void> {
 		const reference = Number(market.referencePrice);
 		const price = Number(pool.cash) / Number(pool.coins);
 		const move = reference > 0 ? price / reference - 1 : Number(market.change24h ?? 0) / 100;
-		if (move < -0.35 || move > 0.06) continue;
+		if (move < -0.35 || move > (reference > 0 ? 0.10 : 0.06)) continue;
 
 		const room = positionLimit - (owned.get(market.id) ?? 0n);
 		const depthLimit = pool.cash / (move < -0.05 ? POOL_ORDER_DIVISOR : POOL_ORDER_DIVISOR * 2n);
@@ -1481,7 +1500,7 @@ type BotAction = (bot: BotAccount, cookieHeader: string) => Promise<void>;
 
 // [weight, action]. Trading dominates so the markets stay busy.
 const NORMAL_ACTIONS: ReadonlyArray<readonly [number, BotAction]> = [
-	[11, tradeCoin],
+	[16, tradeCoin],
 	[1, playArcade],
 	[2, commentOnCoin],
 	[1, followAnotherBot],

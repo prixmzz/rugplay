@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 export const transactionTypeEnum = pgEnum('transaction_type', ['BUY', 'SELL', 'TRANSFER_IN', 'TRANSFER_OUT']);
 export const predictionMarketEnum = pgEnum('prediction_market_status', ['ACTIVE', 'RESOLVED', 'CANCELLED']);
 export const notificationTypeEnum = pgEnum('notification_type', ['HOPIUM', 'SYSTEM', 'TRANSFER', 'RUG_PULL', 'MENTION']);
-export const shopItemTypeEnum = pgEnum('shop_item_type', ['namecolor']);
+export const shopItemTypeEnum = pgEnum('shop_item_type', ['namecolor', 'profiletitle', 'avatarframe']);
 export const seasonStatusEnum = pgEnum('season_status', ['UPCOMING', 'ACTIVE', 'ENDED']);
 export const seasonTrophyTierEnum = pgEnum('season_trophy_tier', ['CHAMPION', 'RUNNER_UP', 'THIRD', 'TOP_10', 'TOP_100', 'PARTICIPANT']);
 
@@ -56,6 +56,8 @@ export const user = pgTable("user", {
 	halloweenBadge2025: boolean("halloween_badge_2025").default(false),
 	gems: integer("gems").notNull().default(0),
 	nameColor: text("name_color"),
+	profileTitle: text("profile_title"),
+	avatarFrame: text("avatar_frame"),
 	founderBadge: boolean("founder_badge").notNull().default(false),
 	disableMentions: boolean("disable_mentions").notNull().default(false),
 }, (table) => {
@@ -156,6 +158,7 @@ export const coin = pgTable("coin", {
 	updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 	isListed: boolean("is_listed").default(true).notNull(),
 	tradingUnlocksAt: timestamp("trading_unlocks_at"),
+	deletedAt: timestamp('deleted_at', { withTimezone: true }),
 	isLocked: boolean("is_locked").default(true).notNull(),
 }, (table) => {
 	return {
@@ -397,6 +400,27 @@ export const userInventory = pgTable("user_inventory", {
 	userItemUnique: unique("user_inventory_unique").on(table.userId, table.itemType, table.itemKey),
 	userIdIdx: index("user_inventory_user_id_idx").on(table.userId),
 }));
+
+export const customBadge = pgTable('custom_badge', {
+	id: serial('id').primaryKey(),
+	name: varchar('name', { length: 40 }).notNull().unique(),
+	description: varchar('description', { length: 160 }).notNull().default(''),
+	icon: varchar('icon', { length: 16 }).notNull(),
+	color: varchar('color', { length: 7 }).notNull()
+});
+
+export const userCustomBadge = pgTable('user_custom_badge', {
+	userId: integer('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+	badgeId: integer('badge_id').notNull().references(() => customBadge.id, { onDelete: 'cascade' })
+}, (table) => ({ pk: primaryKey({ columns: [table.userId, table.badgeId] }) }));
+
+export const userPassiveIncome = pgTable('user_passive_income', {
+	userId: integer('user_id').primaryKey().references(() => user.id, { onDelete: 'cascade' }),
+	savingsBalance: decimal('savings_balance', { precision: 30, scale: 8 }).notNull().default('0'),
+	savingsInterest: decimal('savings_interest', { precision: 30, scale: 8 }).notNull().default('0'),
+	savingsUpdatedAt: timestamp('savings_updated_at', { withTimezone: true }).notNull().defaultNow(),
+	allowanceClaimedAt: timestamp('allowance_claimed_at', { withTimezone: true }).notNull().defaultNow()
+});
 
 export const userAchievement = pgTable("user_achievement", {
 	id: serial("id").primaryKey(),

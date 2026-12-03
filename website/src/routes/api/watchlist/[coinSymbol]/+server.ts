@@ -2,7 +2,7 @@ import { auth } from '$lib/auth';
 import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { coin, userWatchlist } from '$lib/server/db/schema';
-import { and, count, eq } from 'drizzle-orm';
+import { and, count, eq, isNull } from 'drizzle-orm';
 import { MAX_WATCHLIST_COINS } from '$lib/data/constants';
 
 async function resolve(request: Request, coinSymbol: string) {
@@ -12,7 +12,7 @@ async function resolve(request: Request, coinSymbol: string) {
 	const [coinData] = await db
 		.select({ id: coin.id })
 		.from(coin)
-		.where(eq(coin.symbol, coinSymbol.toUpperCase()))
+		.where(and(eq(coin.symbol, coinSymbol.toUpperCase()), isNull(coin.deletedAt)))
 		.limit(1);
 	if (!coinData) throw error(404, 'Coin not found');
 
@@ -42,7 +42,11 @@ export async function POST({ request, params }) {
 		throw error(400, `Your watchlist is full (${MAX_WATCHLIST_COINS} coins max)`);
 	}
 
-	await db.insert(userWatchlist).values({ userId, coinId }).onConflictDoNothing();
+	await db.transaction(async (tx) => {
+		const [market] = await tx.select({ id: coin.id }).from(coin).where(and(eq(coin.id, coinId), isNull(coin.deletedAt))).for('key share');
+		if (!market) throw error(404, 'Coin not found');
+		await tx.insert(userWatchlist).values({ userId, coinId }).onConflictDoNothing();
+	});
 
 	return json({ watched: true });
 }

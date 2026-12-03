@@ -3,10 +3,12 @@ import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { coin, priceHistory, user } from '$lib/server/db/schema';
 import { requireAdmin } from '$lib/server/admin';
-import { MAX_FILE_SIZE } from '$lib/data/constants';
+import { FIXED_SUPPLY, MAX_FILE_SIZE } from '$lib/data/constants';
 import { calculate24hMetrics } from '$lib/server/amm';
 import { deleteObject, uploadCoinIcon } from '$lib/server/s3';
 import { redis } from '$lib/server/redis';
+import { closeCoin } from '$lib/server/close-coin';
+import { parseTradeAmount } from '$lib/utils/swap';
 import type { RequestHandler } from './$types';
 
 const PRICE_PATTERN = /^\d{1,22}(?:\.\d{1,8})?$/;
@@ -28,8 +30,6 @@ function readBoolean(formData: FormData, key: string): boolean {
 interface AdminCoinFields {
 	symbol: string;
 	creatorId: number | null;
-	initialSupply: string;
-	circulatingSupply: string;
 	marketCap: string;
 	volume24h: string;
 	change24h: string;
@@ -93,6 +93,13 @@ function parseCoinFields(formData: FormData): AdminCoinFields | null {
 		if (!allowNegative && Number(parsed) < 0) throw error(400, `${key} cannot be negative`);
 		return parsed;
 	};
+	// Older admin forms still include these fields; accept only the fixed supply.
+	const fixedSupply = parseTradeAmount(FIXED_SUPPLY);
+	for (const key of ['initialSupply', 'circulatingSupply']) {
+		if (Object.hasOwn(fields, key) && parseTradeAmount(readDecimal(key, 8)) !== fixedSupply) {
+			throw error(400, 'Initial and circulating supply are fixed at 1 billion tokens');
+		}
+	}
 
 	const symbol = fields.symbol;
 	if (typeof symbol !== 'string' || !/^[A-Z0-9]{2,10}$/.test(symbol)) {
@@ -138,8 +145,6 @@ function parseCoinFields(formData: FormData): AdminCoinFields | null {
 	return {
 		symbol,
 		creatorId,
-		initialSupply: readDecimal('initialSupply', 8),
-		circulatingSupply: readDecimal('circulatingSupply', 8),
 		marketCap: readDecimal('marketCap', 2),
 		volume24h: readDecimal('volume24h', 2),
 		change24h: readDecimal('change24h', 4, true),
@@ -170,6 +175,9 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		throw error(400, 'Coin name must be 2-255 printable characters');
 	}
 	const fields = parseCoinFields(formData);
+	const version = formData.get('expectedUpdatedAt');
+	const expectedUpdatedAt = typeof version === 'string' ? Date.parse(version) : null;
+	if (version !== null && !Number.isFinite(expectedUpdatedAt)) throw error(400, 'Invalid coin version');
 
 	const isListed = readBoolean(formData, 'isListed');
 	const lockAction = formData.get('lockAction');
@@ -243,7 +251,6 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 					symbol: coin.symbol,
 					icon: coin.icon,
 					creatorId: coin.creatorId,
-					initialSupply: coin.initialSupply,
 					circulatingSupply: coin.circulatingSupply,
 					currentPrice: coin.currentPrice,
 					marketCap: coin.marketCap,
@@ -252,6 +259,8 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 					poolCoinAmount: coin.poolCoinAmount,
 					poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount,
 					isLocked: coin.isLocked,
+					deletedAt: coin.deletedAt,
+					updatedAt: coin.updatedAt,
 					tradingUnlocksAt: coin.tradingUnlocksAt
 				})
 				.from(coin)
@@ -260,6 +269,10 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 				.limit(1);
 
 			if (!currentCoin) throw error(404, 'Coin not found');
+			if (currentCoin.deletedAt) throw error(409, 'Deleted coins cannot be edited');
+			if (expectedUpdatedAt !== null && currentCoin.updatedAt.getTime() !== expectedUpdatedAt) {
+				throw error(409, 'This market changed since you opened the editor. Open it again before saving.');
+			}
 			const nextSymbol = fields?.symbol ?? currentCoin.symbol;
 			if (nextSymbol !== currentCoin.symbol) {
 				const [symbolConflict] = await tx
@@ -279,8 +292,6 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 			}
 
 			let priceMetrics: Awaited<ReturnType<typeof calculate24hMetrics>> | null = null;
-			const nextInitialSupply = fields?.initialSupply ?? currentCoin.initialSupply;
-			const nextCirculatingSupply = fields?.circulatingSupply ?? currentCoin.circulatingSupply;
 			const nextPoolCoinAmount = fields?.poolCoinAmount ?? currentCoin.poolCoinAmount;
 			let nextPoolBaseCurrencyAmount =
 				fields?.poolBaseCurrencyAmount ?? currentCoin.poolBaseCurrencyAmount;
@@ -309,15 +320,14 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 			}
 
 			const priceChanged = nextPrice !== Number(currentCoin.currentPrice);
-			const supplyChanged = Number(nextCirculatingSupply) !== Number(currentCoin.circulatingSupply);
 			const marketCapWasEdited =
 				fields !== null && Number(fields.marketCap) !== Number(currentCoin.marketCap);
 			let nextMarketCap = Number(currentCoin.marketCap);
 
 			if (marketCapWasEdited && fields) {
 				nextMarketCap = Number(fields.marketCap);
-			} else if (priceChanged || supplyChanged) {
-				nextMarketCap = Math.min(Number(nextCirculatingSupply) * nextPrice, 1e38);
+			} else if (priceChanged) {
+				nextMarketCap = Math.min(Number(currentCoin.circulatingSupply) * nextPrice, 1e38);
 			}
 			if (!Number.isFinite(nextMarketCap) || nextMarketCap < 0 || nextMarketCap >= 1e40) {
 				throw error(400, 'Market cap is outside the supported range');
@@ -395,8 +405,6 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 					symbol: nextSymbol,
 					creatorId: fields ? fields.creatorId : currentCoin.creatorId,
 					icon: iconValue,
-					initialSupply: nextInitialSupply,
-					circulatingSupply: nextCirculatingSupply,
 					currentPrice: nextPrice.toFixed(8),
 					marketCap: nextMarketCap.toFixed(2),
 					volume24h: nextVolume.toFixed(2),
@@ -414,7 +422,8 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 					change24h: coin.change24h,
 					volume24h: coin.volume24h,
 					poolCoinAmount: coin.poolCoinAmount,
-					poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount
+					poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount,
+					updatedAt: coin.updatedAt
 				});
 
 			if (priceUpdate) {
@@ -478,4 +487,12 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 	}
 
 	return json({ success: true, symbol: result.symbol, coin: result.coin });
+};
+
+export const DELETE: RequestHandler = async ({ params, request }) => {
+	await requireAdmin(request);
+	const symbol = params.coinSymbol?.toUpperCase();
+	const body = await request.json().catch(() => null);
+	if (!symbol || body?.confirmSymbol !== symbol) throw error(400, 'Enter the exact coin symbol to confirm deletion');
+	return json(await closeCoin(symbol));
 };

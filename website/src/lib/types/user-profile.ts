@@ -1,3 +1,11 @@
+export interface CustomBadge {
+	id: number;
+	name: string;
+	description: string;
+	icon: string;
+	color: string;
+}
+
 export interface UserProfile {
 	id: number;
 	name: string;
@@ -14,6 +22,9 @@ export interface UserProfile {
 	prestigeLevel: number | null;
 	halloweenBadge2025: boolean;
 	founderBadge: boolean;
+	customBadges?: CustomBadge[];
+	profileTitle?: string | null;
+	avatarFrame?: string | null;
 
 	arcadeWins: number;
 	arcadeLosses: number;

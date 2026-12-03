@@ -29,6 +29,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import ProfileBadges from './ProfileBadges.svelte';
+	import { getCosmetic } from '$lib/data/shop-catalog';
 	import { getPublicUrl, formatValue } from '$lib/utils';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { Calendar01Icon, Wallet01Icon } from '@hugeicons/core-free-icons';
@@ -106,7 +107,7 @@
 		</div>
 	{:else if profile}
 		<div class="flex gap-4">
-			<Avatar.Root class="h-14 w-14 shrink-0">
+			<Avatar.Root class="h-14 w-14 shrink-0 {getCosmetic('avatarframe', profile.avatarFrame)?.classes ?? ''}">
 				<Avatar.Image src={getPublicUrl(profile.image)} alt={profile.name} />
 				<Avatar.Fallback class="text-sm">{profile.name?.charAt(0) || '?'}</Avatar.Fallback>
 			</Avatar.Root>
@@ -118,6 +119,10 @@
 					<ProfileBadges user={profile} showId={true} size="sm" />
 				</div>
 				<p class="text-muted-foreground text-sm">@{profile.username}</p>
+				{#if getCosmetic('profiletitle', profile.profileTitle)}
+					{@const title = getCosmetic('profiletitle', profile.profileTitle)!}
+					<p class="text-xs font-medium {title.classes}">{title.label}</p>
+				{/if}
 
 				{#if profile.bio && showBio}
 					<p class="text-sm">{profile.bio}</p>

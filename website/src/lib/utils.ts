@@ -60,6 +60,7 @@ export function formatPrice(price: number): string {
     if (price >= 1e9) return `${(price / 1e9).toFixed(2)}B`;
     if (price >= 1e6) return `${(price / 1e6).toFixed(2)}M`;
     if (price >= 1e3) return `${(price / 1e3).toFixed(2)}K`;
+    if (price > 0 && price < 0.000001) return price.toFixed(8);
     if (price < 0.01) {
         return price.toFixed(6);
     } else if (price < 1) {

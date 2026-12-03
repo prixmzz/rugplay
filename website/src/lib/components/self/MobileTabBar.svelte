@@ -7,6 +7,7 @@
 		Store01Icon,
 		Briefcase01Icon,
 		Joystick04Icon,
+		InformationCircleIcon,
 		Menu01Icon
 	} from '@hugeicons/core-free-icons';
 	import { useSidebar } from '$lib/components/ui/sidebar/context.svelte.js';
@@ -20,7 +21,8 @@
 		{ label: 'Home', href: '/', icon: Home03Icon },
 		{ label: 'Market', href: '/market', icon: Store01Icon },
 		{ label: 'Portfolio', href: '/portfolio', icon: Briefcase01Icon },
-		{ label: 'Arcade', href: '/arcade', icon: Joystick04Icon }
+		{ label: 'Arcade', href: '/arcade', icon: Joystick04Icon },
+		{ label: 'Info', href: '/info', icon: InformationCircleIcon }
 	];
 
 	function isActive(href: string, pathname: string) {
@@ -103,7 +105,7 @@
 		: ''}"
 	aria-hidden={typing || undefined}
 >
-	<div class="mx-auto grid h-14 max-w-lg grid-cols-5 px-1">
+	<div class="mx-auto grid h-14 max-w-lg grid-cols-6 px-1">
 		{#each tabs as tab (tab.href)}
 			{@const active = isActive(tab.href, page.url.pathname)}
 			<a

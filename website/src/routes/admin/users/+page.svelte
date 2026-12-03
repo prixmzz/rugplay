@@ -9,6 +9,12 @@
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { LegalHammerIcon, UserCheck01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
 	import { toast } from 'svelte-sonner';
+	import { invalidateAll } from '$app/navigation';
+	import AdminUserManageDialog from '$lib/components/self/AdminUserManageDialog.svelte';
+
+	let { data } = $props();
+	let selectedUser = $state<{ id: number; username: string } | null>(null);
+	let manageOpen = $state(false);
 
 	interface BannedUser {
 		id: number;
@@ -100,7 +106,29 @@
 	});
 </script>
 
-<div class="container mx-auto max-w-4xl py-6">
+<div class="space-y-4">
+	<Card.Root>
+		<Card.Header><Card.Title>Find and manage users</Card.Title><Card.Description>Search by name or username, then open the account editor.</Card.Description></Card.Header>
+		<Card.Content class="space-y-3">
+			<form method="GET" action="/admin/users" class="flex gap-2">
+				<Input name="q" value={data.search} placeholder="Name or username" aria-label="Find a user" />
+				<Button type="submit">Search</Button>
+			</form>
+			<div class="divide-y">
+				{#each data.users as account (account.id)}
+					<div class="flex items-center justify-between gap-3 py-2">
+						<div class="min-w-0">
+							<a href={`/user/${encodeURIComponent(account.username)}`} class="block truncate text-sm font-medium hover:underline">{account.name}</a>
+							<p class="text-muted-foreground truncate text-xs">@{account.username}{account.isBot ? ' · Bot' : ''}{account.isBanned ? ' · Banned' : ''}</p>
+						</div>
+						<Button size="sm" variant="outline" onclick={() => { selectedUser = account; manageOpen = true; }}>Manage</Button>
+					</div>
+				{:else}
+					<p class="text-muted-foreground py-3 text-sm">No matching users.</p>
+				{/each}
+			</div>
+		</Card.Content>
+	</Card.Root>
 	<Card.Root>
 		<Card.Header class="flex flex-row items-center justify-between">
 			<Card.Title class="flex items-center gap-2">
@@ -157,6 +185,11 @@
 		</Card.Content>
 	</Card.Root>
 </div>
+
+{#if selectedUser}
+	<AdminUserManageDialog bind:open={manageOpen} userId={selectedUser.id} username={selectedUser.username}
+		onSuccess={async () => { await Promise.all([invalidateAll(), loadBannedUsers()]); }} />
+{/if}
 
 <Dialog.Root bind:open={banDialogOpen}>
 	<Dialog.Content>
