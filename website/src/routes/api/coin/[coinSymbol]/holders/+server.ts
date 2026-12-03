@@ -4,21 +4,7 @@ import { db } from '$lib/server/db';
 import { coin, userPortfolio, user } from '$lib/server/db/schema';
 import { eq, desc } from 'drizzle-orm';
 import { validateSearchParams } from '$lib/utils/validation';
-
-function calculateLiquidationValue(tokensToSell: number, poolCoinAmount: number, poolBaseCurrencyAmount: number): number {
-    if (tokensToSell <= 0 || poolCoinAmount <= 0 || poolBaseCurrencyAmount <= 0) {
-        return 0;
-    }
-
-    const maxSellable = poolCoinAmount * 0.995;
-    const actualTokensToSell = Math.min(tokensToSell, maxSellable);
-    const k = poolCoinAmount * poolBaseCurrencyAmount;
-    const newPoolCoin = poolCoinAmount + actualTokensToSell;
-    const newPoolBaseCurrency = k / newPoolCoin;
-    const baseCurrencyReceived = poolBaseCurrencyAmount - newPoolBaseCurrency;
-
-    return Math.max(0, baseCurrencyReceived);
-}
+import { parseTradeAmount, quoteSwap, tradeAmountNumber } from '$lib/utils/swap';
 
 export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>) {
     const coinSymbol = params.coinSymbol?.toUpperCase();
@@ -68,11 +54,16 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
         const totalCirculating = Number(coinData.circulatingSupply);
         const poolCoinAmount = Number(coinData.poolCoinAmount);
         const poolBaseCurrencyAmount = Number(coinData.poolBaseCurrencyAmount);
+        const pool = {
+            coins: parseTradeAmount(coinData.poolCoinAmount) ?? 0n,
+            cash: parseTradeAmount(coinData.poolBaseCurrencyAmount) ?? 0n
+        };
 
         const processedHolders = holders.map((holder, index) => {
             const quantity = Number(holder.quantity);
             const percentage = totalCirculating > 0 ? (quantity / totalCirculating) * 100 : 0;
-            const liquidationValue = calculateLiquidationValue(quantity, poolCoinAmount, poolBaseCurrencyAmount);
+            const sell = quoteSwap('SELL', parseTradeAmount(holder.quantity) ?? 0n, pool);
+            const liquidationValue = sell ? tradeAmountNumber(sell.cashAmount) : 0;
 
             return {
                 rank: index + 1,

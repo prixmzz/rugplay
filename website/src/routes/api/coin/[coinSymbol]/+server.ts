@@ -221,6 +221,8 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
                 change24h: Number(coinData.change24h),
                 poolCoinAmount: Number(coinData.poolCoinAmount),
                 poolBaseCurrencyAmount: Number(coinData.poolBaseCurrencyAmount),
+                poolCoinAmountExact: coinData.poolCoinAmount,
+                poolBaseCurrencyAmountExact: coinData.poolBaseCurrencyAmount,
                 circulatingSupply: Number(coinData.circulatingSupply),
                 initialSupply: Number(coinData.initialSupply),
                 tradingUnlocksAt: coinData.tradingUnlocksAt,

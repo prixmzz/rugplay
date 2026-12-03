@@ -84,7 +84,7 @@
 						</p>
 					</div>
 				{:else}
-					{#each $allTradesStore as trade, index (`${trade.timestamp}-${trade.username}-${trade.coinSymbol}-${trade.type}-${index}`)}
+					{#each $allTradesStore as trade, index (trade.id ?? `${trade.timestamp}-${index}`)}
 						<div
 							class="hover:bg-muted/50 pointer-coarse:active:bg-muted/60 flex flex-col gap-3 rounded-lg border p-3 transition-colors sm:flex-row sm:items-center sm:justify-between sm:p-4"
 						>

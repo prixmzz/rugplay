@@ -356,6 +356,8 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 				volume24h: number;
 				poolCoinAmount: number;
 				poolBaseCurrencyAmount: number;
+				poolCoinAmountExact: string;
+				poolBaseCurrencyAmountExact: string;
 			} | null = shouldPublishPrice
 				? {
 						currentPrice: nextPrice,
@@ -363,7 +365,9 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 						change24h: nextChange,
 						volume24h: nextVolume,
 						poolCoinAmount: Number(nextPoolCoinAmount),
-						poolBaseCurrencyAmount: Number(nextPoolBaseCurrencyAmount)
+						poolBaseCurrencyAmount: Number(nextPoolBaseCurrencyAmount),
+						poolCoinAmountExact: nextPoolCoinAmount,
+						poolBaseCurrencyAmountExact: nextPoolBaseCurrencyAmount
 					}
 				: null;
 
@@ -421,7 +425,9 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 					change24h: Number(updatedCoin.change24h ?? 0),
 					volume24h: Number(updatedCoin.volume24h ?? 0),
 					poolCoinAmount: Number(updatedCoin.poolCoinAmount),
-					poolBaseCurrencyAmount: Number(updatedCoin.poolBaseCurrencyAmount)
+					poolBaseCurrencyAmount: Number(updatedCoin.poolBaseCurrencyAmount),
+					poolCoinAmountExact: updatedCoin.poolCoinAmount,
+					poolBaseCurrencyAmountExact: updatedCoin.poolBaseCurrencyAmount
 				};
 			}
 

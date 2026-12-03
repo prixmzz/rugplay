@@ -92,15 +92,9 @@ redis.on('pmessage', (pattern, channel, msg) => {
 redis.on('message', (channel, msg) => {
 	try {
 		if (channel === 'trades:all' || channel === 'trades:large') {
-			const tradeData = JSON.parse(msg);
-
-			const tradeMessage = JSON.stringify(tradeData);
-
-			for (const [, sockets] of coinSockets.entries()) {
-				for (const ws of sockets) {
-					if (ws.readyState === WebSocket.OPEN) {
-						ws.send(tradeMessage);
-					}
+			for (const ws of connections) {
+				if (ws.readyState === WebSocket.OPEN) {
+					ws.send(msg);
 				}
 			}
 		} else if (channel === 'arcade:activity') {

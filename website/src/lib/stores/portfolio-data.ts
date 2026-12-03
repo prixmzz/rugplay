@@ -2,6 +2,7 @@ import { writable } from 'svelte/store';
 
 export interface PortfolioSummary {
     baseCurrencyBalance: number;
+    baseCurrencyBalanceExact?: string;
     totalCoinValue: number;
     totalValue: number;
     currency: string;
@@ -47,6 +48,7 @@ export async function fetchPortfolioData() {
             PORTFOLIO_DATA.set(data);
             PORTFOLIO_SUMMARY.set({
                 baseCurrencyBalance: data.baseCurrencyBalance,
+                baseCurrencyBalanceExact: data.baseCurrencyBalanceExact,
                 totalCoinValue: data.totalCoinValue,
                 totalValue: data.totalValue,
                 currency: data.currency

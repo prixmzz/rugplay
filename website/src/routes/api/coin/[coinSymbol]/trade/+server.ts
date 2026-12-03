@@ -1,416 +1,210 @@
+import type { RequestHandler } from './$types';
 import { auth } from '$lib/auth';
 import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { coin, userPortfolio, user, transaction, priceHistory } from '$lib/server/db/schema';
-import { eq, and, gte, asc } from 'drizzle-orm';
+import { eq, and, asc } from 'drizzle-orm';
 import { redis } from '$lib/server/redis';
-import { createNotification } from '$lib/server/notification';
-import { calculate24hMetrics, executeSellTrade } from '$lib/server/amm';
+import { calculate24hMetrics, notifyRugPull } from '$lib/server/amm';
 import { checkAndAwardAchievements } from '$lib/server/achievements';
-import { SWAP_FEE_RATE } from '$lib/data/constants';
+import { SIDEBAR_TRADE_MIN_VALUE, SWAP_FEE_RATE } from '$lib/data/constants';
+import { formatTradeAmount, MAX_TRADE_UNITS, parseTradeAmount, quoteSwap } from '$lib/utils/swap';
 
-export async function POST({ params, request }) {
-    const session = await auth.api.getSession({
-        headers: request.headers
-    });
+export const POST: RequestHandler = async ({ params, request }) => {
+    const session = await auth.api.getSession({ headers: request.headers });
+    if (!session?.user) throw error(401, 'Not authenticated');
 
-    if (!session?.user) {
-        throw error(401, 'Not authenticated');
-    }
+    const body = await request.json().catch(() => null);
+    const type = body?.type;
+    if (type !== 'BUY' && type !== 'SELL') throw error(400, 'Invalid transaction type');
 
-    const { coinSymbol } = params;
-    const { type, amount } = await request.json();
-
-    if (!['BUY', 'SELL'].includes(type)) {
-        throw error(400, 'Invalid transaction type');
-    }
-
-    if (!amount || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
-        throw error(400, 'Invalid amount - must be a positive finite number');
-    }
-
-    if (amount > Number.MAX_SAFE_INTEGER) {
-        throw error(400, 'Amount too large');
+    const amount = typeof body.amount === 'number' || typeof body.amount === 'string'
+        ? parseTradeAmount(body.amount)
+        : null;
+    if (amount === null || amount === 0n) {
+        throw error(400, 'Amount is outside the supported trading range');
     }
 
     const userId = Number(session.user.id);
-    const normalizedSymbol = coinSymbol.toUpperCase();
+    const normalizedSymbol = params.coinSymbol.toUpperCase();
 
-    const [coinExists] = await db.select({ id: coin.id }).from(coin).where(eq(coin.symbol, normalizedSymbol)).limit(1);
-    if (!coinExists) {
-        throw error(404, 'Coin not found');
-    }
-
-    const txResult = await db.transaction(async (tx) => {
-        const [userData] = await tx.select({
-            baseCurrencyBalance: user.baseCurrencyBalance,
+    const result = await db.transaction(async (tx) => {
+        const [account] = await tx.select({
+            balance: user.baseCurrencyBalance,
             username: user.username,
             image: user.image,
             isBot: user.isBot
-        }).from(user).where(eq(user.id, userId)).for('update').limit(1);
+        }).from(user).where(eq(user.id, userId)).for('update');
+        if (!account) throw error(404, 'User not found');
 
-        if (!userData) {
-            throw error(404, 'User not found');
+        const [market] = await tx.select().from(coin)
+            .where(eq(coin.symbol, normalizedSymbol)).for('update');
+        if (!market) throw error(404, 'Coin not found');
+        if (!market.isListed) throw error(400, 'This coin is delisted and cannot be traded');
+
+        const now = new Date();
+        const expiredLock = market.isLocked && market.tradingUnlocksAt !== null && market.tradingUnlocksAt <= now;
+        if (market.isLocked && !expiredLock && userId !== market.creatorId) {
+            if (!market.tradingUnlocksAt) throw error(400, 'Trading is locked by an administrator.');
+            const remainingSeconds = Math.ceil((market.tradingUnlocksAt.getTime() - now.getTime()) / 1000);
+            throw error(400, `Trading is locked. Unlocks in ${remainingSeconds} seconds.`);
         }
 
+        const balance = parseTradeAmount(account.balance);
+        if (balance === null) throw error(400, 'Wallet balance is outside the supported trading range');
+        const pool = {
+            coins: parseTradeAmount(market.poolCoinAmount) ?? 0n,
+            cash: parseTradeAmount(market.poolBaseCurrencyAmount) ?? 0n
+        };
+        if (pool.coins === 0n || pool.cash === 0n) throw error(400, 'The liquidity pool is empty');
 
-        const [coinData] = await tx.select({
-            id: coin.id,
-            symbol: coin.symbol,
-            name: coin.name,
-            icon: coin.icon,
-            currentPrice: coin.currentPrice,
-            poolCoinAmount: coin.poolCoinAmount,
-            poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount,
-            circulatingSupply: coin.circulatingSupply,
-            isListed: coin.isListed,
-            creatorId: coin.creatorId,
-            tradingUnlocksAt: coin.tradingUnlocksAt,
-            isLocked: coin.isLocked,
-            change24h: coin.change24h,
-            createdAt: coin.createdAt
-        }).from(coin).where(eq(coin.symbol, normalizedSymbol)).for('update').limit(1);
+        const position = and(eq(userPortfolio.userId, userId), eq(userPortfolio.coinId, market.id));
+        const [holding] = await tx.select({ quantity: userPortfolio.quantity })
+            .from(userPortfolio).where(position);
+        const quantity = parseTradeAmount(holding?.quantity ?? '0');
+        if (quantity === null) throw error(400, 'Coin balance is outside the supported trading range');
 
-        if (!coinData) {
-            throw error(404, 'Coin not found');
+        if (type === 'BUY' && amount > balance) {
+            throw error(400, `Insufficient funds. Available: $${formatTradeAmount(balance)}`);
+        }
+        if (type === 'SELL' && amount > quantity) {
+            throw error(400, `Insufficient coins. Available: ${formatTradeAmount(quantity)} ${normalizedSymbol}`);
         }
 
-        if (!coinData.isListed) {
-            throw error(400, 'This coin is delisted and cannot be traded');
+        const quote = quoteSwap(type, amount, pool);
+        if (!quote) throw error(400, 'Amount is too small or exceeds the pool’s trading range');
+
+        const nextBalance = type === 'BUY' ? balance - quote.cashAmount : balance + quote.cashAmount;
+        const nextQuantity = type === 'BUY' ? quantity + quote.coinAmount : quantity - quote.coinAmount;
+        if (nextBalance > MAX_TRADE_UNITS || nextQuantity > MAX_TRADE_UNITS) {
+            throw error(400, 'Trade would exceed the supported wallet or coin balance');
         }
 
-        if (coinData.isLocked && userId !== coinData.creatorId) {
-            if (!coinData.tradingUnlocksAt) {
-                throw error(400, 'Trading is locked by an administrator.');
-            }
+        const newBalance = formatTradeAmount(nextBalance);
+        const coinAmount = formatTradeAmount(quote.coinAmount);
+        const cashAmount = formatTradeAmount(quote.cashAmount);
+        const executionPrice = formatTradeAmount(quote.executionPrice);
+        const currentPrice = formatTradeAmount(quote.storedPrice);
+        const poolCoinAmountExact = formatTradeAmount(quote.nextPool.coins);
+        const poolBaseCurrencyAmountExact = formatTradeAmount(quote.nextPool.cash);
 
-            const unlockTime = new Date(coinData.tradingUnlocksAt);
-            if (new Date() < unlockTime) {
-                const remainingSeconds = Math.ceil((unlockTime.getTime() - Date.now()) / 1000);
-                throw error(400, `Trading is locked. Unlocks in ${remainingSeconds} seconds.`);
-            }
-
-            await tx.update(coin)
-                .set({ isLocked: false, tradingUnlocksAt: null })
-                .where(eq(coin.id, coinData.id));
-        }
-
-        const userBalance = Number(userData.baseCurrencyBalance);
-        const poolCoinAmount = Number(coinData.poolCoinAmount);
-        const poolBaseCurrencyAmount = Number(coinData.poolBaseCurrencyAmount);
-        const currentPrice = Number(coinData.currentPrice);
-
-        let newPrice: number;
-        let totalCost: number;
-        let priceImpact: number = 0;
-
-        if (poolCoinAmount <= 0 || poolBaseCurrencyAmount <= 0) {
-            throw error(400, 'Liquidity pool is not properly initialized or is empty. Trading halted.');
-        }
-
-        if (type === 'BUY') {
-            // AMM BUY: amount = dollars to spend
-            const feeAmount = amount * SWAP_FEE_RATE;
-            const amountIntoPool = amount - feeAmount;
-
-            const k = poolCoinAmount * poolBaseCurrencyAmount;
-            const newPoolBaseCurrency = poolBaseCurrencyAmount + amountIntoPool;
-            const newPoolCoin = k / newPoolBaseCurrency;
-            const coinsBought = poolCoinAmount - newPoolCoin;
-
-            totalCost = amount;
-            newPrice = newPoolBaseCurrency / newPoolCoin;
-            priceImpact = ((newPrice - currentPrice) / currentPrice) * 100;
-
-            if (userBalance < totalCost) {
-                throw error(400, `Insufficient funds. You need *${totalCost.toFixed(6)} BUSS but only have *${userBalance.toFixed(6)} BUSS`);
-            }
-
-            if (coinsBought <= 0) {
-                throw error(400, 'Trade amount too small - would result in zero tokens');
-            }
-
-            await tx.update(user)
-                .set({
-                    baseCurrencyBalance: (userBalance - totalCost).toString(),
-                    updatedAt: new Date()
-                })
-                .where(eq(user.id, userId));
-
-            const [existingHolding] = await tx
-                .select({ quantity: userPortfolio.quantity })
-                .from(userPortfolio)
-                .where(and(
-                    eq(userPortfolio.userId, userId),
-                    eq(userPortfolio.coinId, coinData.id)
-                ))
-                .limit(1);
-
-            if (existingHolding) {
-                const newQuantity = Number(existingHolding.quantity) + coinsBought;
-                await tx.update(userPortfolio)
-                    .set({
-                        quantity: newQuantity.toString(),
-                        updatedAt: new Date()
-                    })
-                    .where(and(
-                        eq(userPortfolio.userId, userId),
-                        eq(userPortfolio.coinId, coinData.id)
-                    ));
-            } else {
-                await tx.insert(userPortfolio).values({
-                    userId,
-                    coinId: coinData.id,
-                    quantity: coinsBought.toString()
-                });
-            }
-
-            await tx.insert(transaction).values({
-                userId,
-                coinId: coinData.id,
-                type: 'BUY',
-                quantity: coinsBought.toString(),
-                pricePerCoin: (totalCost / coinsBought).toString(),
-                totalBaseCurrencyAmount: totalCost.toString()
-            });
-
-            await tx.insert(priceHistory).values({
-                coinId: coinData.id,
-                price: newPrice.toString()
-            });
-
-            const metrics = await calculate24hMetrics(coinData.id, newPrice, tx);
-
-            const MAX_STORABLE = 1e38;
-            const safeMarketCap = Math.min(Number(coinData.circulatingSupply) * newPrice, MAX_STORABLE);
-            const safeVolume = Math.min(metrics.volume24h, MAX_STORABLE);
-
-            await tx.update(coin)
-                .set({
-                    currentPrice: newPrice.toString(),
-                    marketCap: safeMarketCap.toString(),
-                    poolCoinAmount: newPoolCoin.toString(),
-                    poolBaseCurrencyAmount: newPoolBaseCurrency.toString(),
-                    change24h: metrics.change24h.toString(),
-                    volume24h: safeVolume.toString(),
-                    updatedAt: new Date()
-                })
-                .where(eq(coin.id, coinData.id));
-
-            const priceUpdateData = {
-                currentPrice: newPrice,
-                marketCap: safeMarketCap,
-                change24h: metrics.change24h,
-                volume24h: safeVolume,
-                poolCoinAmount: newPoolCoin,
-                poolBaseCurrencyAmount: newPoolBaseCurrency
-            };
-
-            const tradeData = {
-                type: 'BUY' as const,
-                username: userData.username,
-                userImage: userData.image || '',
-                isBot: userData.isBot,
-                amount: coinsBought,
-                coinSymbol: normalizedSymbol,
-                coinName: coinData.name,
-                coinIcon: coinData.icon || '',
-                totalValue: totalCost,
-                price: newPrice,
-                timestamp: Date.now(),
-                userId: userId.toString()
-            };
-
-            return {
-                tradeType: 'BUY' as const,
-                priceUpdateData,
-                tradeData,
-                totalCost,
-                feePaid: feeAmount,
-                coinsBought,
-                newPrice,
-                priceImpact,
-                newBalance: userBalance - totalCost,
-                coinChange24h: Number(coinData.change24h || 0),
-                oldPrice: currentPrice
-            };
-
+        await tx.update(user).set({ baseCurrencyBalance: newBalance, updatedAt: now })
+            .where(eq(user.id, userId));
+        if (nextQuantity === 0n) {
+            await tx.delete(userPortfolio).where(position);
+        } else if (holding) {
+            await tx.update(userPortfolio).set({ quantity: formatTradeAmount(nextQuantity), updatedAt: now })
+                .where(position);
         } else {
-            // AMM SELL: amount = number of coins to sell
-            const [userHolding] = await tx
-                .select({ quantity: userPortfolio.quantity })
-                .from(userPortfolio)
-                .where(and(
-                    eq(userPortfolio.userId, userId),
-                    eq(userPortfolio.coinId, coinData.id)
-                ))
-                .limit(1);
-
-            if (!userHolding || Number(userHolding.quantity) < amount) {
-                throw error(400, `Insufficient coins. You have ${userHolding ? Number(userHolding.quantity) : 0} but trying to sell ${amount}`);
-            }
-
-            // Allow more aggressive selling for rug pull simulation - prevent only mathematical breakdown
-            const maxSellable = Math.floor(Number(coinData.poolCoinAmount) * 0.995);
-            if (amount > maxSellable) {
-                throw error(400, `Cannot sell more than 99.5% of pool tokens. Max sellable: ${maxSellable} tokens`);
-            }
-
-            const sellResult = await executeSellTrade(tx, coinData, userId, amount);
-
-            if (!sellResult.success) {
-                throw error(400, 'Trade failed - insufficient liquidity or invalid parameters');
-            }
-
-            const grossReceived = sellResult.baseCurrencyReceived ?? 0;
-            const feeAmount = sellResult.feeAmount ?? 0;
-
-            totalCost = sellResult.netReceived ?? 0;
-            newPrice = sellResult.newPrice;
-            priceImpact = sellResult.priceImpact;
-
-            if (grossReceived <= 0) {
-                throw error(400, 'Trade amount results in zero base currency received');
-            }
-
-            await tx.update(user)
-                .set({
-                    baseCurrencyBalance: (userBalance + totalCost).toString(),
-                    updatedAt: new Date()
-                })
-                .where(eq(user.id, userId));
-
-            const newQuantity = Number(userHolding.quantity) - amount;
-            if (newQuantity > 0.000001) {
-                await tx.update(userPortfolio)
-                    .set({
-                        quantity: newQuantity.toString(),
-                        updatedAt: new Date()
-                    })
-                    .where(and(
-                        eq(userPortfolio.userId, userId),
-                        eq(userPortfolio.coinId, coinData.id)
-                    ));
-            } else {
-                await tx.delete(userPortfolio)
-                    .where(and(
-                        eq(userPortfolio.userId, userId),
-                        eq(userPortfolio.coinId, coinData.id)
-                    ));
-            }
-
-            const metrics = sellResult.metrics || await calculate24hMetrics(coinData.id, newPrice, tx);
-
-            const priceUpdateData = {
-                currentPrice: newPrice,
-                marketCap: Number(coinData.circulatingSupply) * newPrice,
-                change24h: metrics.change24h,
-                volume24h: metrics.volume24h,
-                poolCoinAmount: sellResult.newPoolCoin,
-                poolBaseCurrencyAmount: sellResult.newPoolBaseCurrency
-            };
-
-            const tradeData = {
-                type: 'SELL' as const,
-                username: userData.username,
-                userImage: userData.image || '',
-                isBot: userData.isBot,
-                amount: amount,
-                coinSymbol: normalizedSymbol,
-                coinName: coinData.name,
-                coinIcon: coinData.icon || '',
-                totalValue: totalCost,
-                price: newPrice,
-                timestamp: Date.now(),
-                userId: userId.toString()
-            };
-
-            return {
-                tradeType: 'SELL' as const,
-                priceUpdateData,
-                tradeData,
-                totalCost,
-                feePaid: feeAmount,
-                coinsSold: amount,
-                coinId: coinData.id,
-                newPrice,
-                priceImpact,
-                newBalance: userBalance + totalCost,
-                coinChange24h: metrics.change24h,
-                oldPrice: currentPrice,
-                coinCreatedAt: coinData.createdAt
-            };
+            await tx.insert(userPortfolio).values({
+                userId, coinId: market.id, quantity: formatTradeAmount(nextQuantity), updatedAt: now
+            });
         }
+
+        const [trade] = await tx.insert(transaction).values({
+            userId, coinId: market.id, type, quantity: coinAmount,
+            pricePerCoin: executionPrice, totalBaseCurrencyAmount: cashAmount
+        }).returning({ id: transaction.id, timestamp: transaction.timestamp });
+        await tx.insert(priceHistory).values({ coinId: market.id, price: currentPrice });
+
+        const metrics = await calculate24hMetrics(market.id, quote.newPrice, tx);
+        const marketCap = Math.min(Number(market.circulatingSupply) * quote.newPrice, 1e38);
+        const volume24h = Math.min(metrics.volume24h, 1e38);
+        const [updated] = await tx.update(coin).set({
+            currentPrice,
+            marketCap: marketCap.toString(),
+            poolCoinAmount: poolCoinAmountExact,
+            poolBaseCurrencyAmount: poolBaseCurrencyAmountExact,
+            change24h: metrics.change24h.toString(),
+            volume24h: volume24h.toString(),
+            ...(expiredLock && { isLocked: false, tradingUnlocksAt: null }),
+            updatedAt: now
+        }).where(eq(coin.id, market.id)).returning({ cap: coin.marketCap, volume: coin.volume24h });
+
+        return {
+            quote, cashAmount, coinAmount, newBalance, market,
+            change24h: type === 'BUY' ? Number(market.change24h ?? 0) : metrics.change24h,
+            priceUpdateData: {
+                currentPrice: Number(currentPrice),
+                marketCap: Number(updated.cap),
+                change24h: metrics.change24h,
+                volume24h: Number(updated.volume),
+                poolCoinAmount: Number(poolCoinAmountExact),
+                poolBaseCurrencyAmount: Number(poolBaseCurrencyAmountExact),
+                poolCoinAmountExact,
+                poolBaseCurrencyAmountExact
+            },
+            tradeData: {
+                id: trade.id,
+                type,
+                username: account.username,
+                userImage: account.image || '',
+                isBot: account.isBot,
+                amount: Number(coinAmount),
+                coinSymbol: normalizedSymbol,
+                coinName: market.name,
+                coinIcon: market.icon || '',
+                totalValue: Number(cashAmount),
+                price: Number(executionPrice),
+                timestamp: trade.timestamp.getTime(),
+                userId: userId.toString()
+            }
+        };
     });
 
-    redis.publish(`prices:${normalizedSymbol}`, JSON.stringify(txResult.priceUpdateData)).catch(console.error);
-    redis.publish('trades:all', JSON.stringify({ type: 'all-trades', data: txResult.tradeData })).catch(console.error);
-    if (txResult.totalCost >= 1000 || txResult.tradeData.isBot) {
-        redis.publish('trades:large', JSON.stringify({ type: 'live-trade', data: txResult.tradeData })).catch(console.error);
+    const { market, quote, tradeData } = result;
+    void redis.publish(`prices:${normalizedSymbol}`, JSON.stringify(result.priceUpdateData)).catch(console.error);
+    void redis.publish('trades:all', JSON.stringify({ type: 'all-trades', data: tradeData })).catch(console.error);
+    if (tradeData.isBot || tradeData.totalValue >= SIDEBAR_TRADE_MIN_VALUE) {
+        void redis.publish('trades:large', JSON.stringify({ type: 'live-trade', data: tradeData })).catch(console.error);
     }
 
-    if (txResult.tradeType === 'BUY') {
-        checkAndAwardAchievements(userId, ['trading', 'wealth', 'special'], {
-            tradeType: 'BUY',
-            tradeAmount: txResult.totalCost,
-            coinChange24h: txResult.coinChange24h,
-            newBalance: txResult.newBalance,
-            newPrice: txResult.newPrice,
-            oldPrice: txResult.oldPrice
-        });
-
-        return json({
-            success: true,
-            type: 'BUY',
-            coinsBought: txResult.coinsBought,
-            totalCost: txResult.totalCost,
-            feePaid: txResult.feePaid,
-            feeRate: SWAP_FEE_RATE,
-            newPrice: txResult.newPrice,
-            priceImpact: txResult.priceImpact,
-            newBalance: txResult.newBalance
-        });
-    } else {
-        checkAndAwardAchievements(userId, ['trading', 'wealth', 'creation', 'special'], {
-            tradeType: 'SELL',
-            tradeAmount: txResult.totalCost,
-            coinChange24h: txResult.coinChange24h,
-            newBalance: txResult.newBalance,
-            newPrice: txResult.newPrice,
-            oldPrice: txResult.oldPrice,
-            coinCreatedAt: txResult.coinCreatedAt,
-            firstInvestmentAt: await getFirstBuyTimestamp(userId, txResult.coinId)
-        });
-
-        return json({
-            success: true,
-            type: 'SELL',
-            coinsSold: txResult.coinsSold,
-            totalReceived: txResult.totalCost,
-            feePaid: txResult.feePaid,
-            feeRate: SWAP_FEE_RATE,
-            newPrice: txResult.newPrice,
-            priceImpact: txResult.priceImpact,
-            newBalance: txResult.newBalance
-        });
+    const selling = type === 'SELL';
+    const feePaidExact = formatTradeAmount(quote.fee);
+    if (selling && quote.priceImpact < -20 && tradeData.totalValue + Number(feePaidExact) > 1000) {
+        void notifyRugPull(market, userId, quote.newPrice, quote.priceImpact);
     }
-}
+
+    checkAndAwardAchievements(userId, selling
+        ? ['trading', 'wealth', 'creation', 'special']
+        : ['trading', 'wealth', 'special'], {
+        tradeType: type,
+        tradeAmount: tradeData.totalValue,
+        coinChange24h: result.change24h,
+        newBalance: Number(result.newBalance),
+        newPrice: quote.newPrice,
+        oldPrice: quote.oldPrice,
+        ...(selling && {
+            coinCreatedAt: market.createdAt,
+            firstInvestmentAt: await getFirstBuyTimestamp(userId, market.id)
+        })
+    });
+
+    return json({
+        success: true,
+        type,
+        ...(selling
+            ? { coinsSold: tradeData.amount, totalReceived: tradeData.totalValue }
+            : { coinsBought: tradeData.amount, totalCost: tradeData.totalValue }),
+        coinAmountExact: result.coinAmount,
+        cashAmountExact: result.cashAmount,
+        feePaid: Number(feePaidExact),
+        feePaidExact,
+        feeRate: SWAP_FEE_RATE,
+        newPrice: quote.newPrice,
+        priceImpact: quote.priceImpact,
+        newBalance: Number(result.newBalance),
+        newBalanceExact: result.newBalance
+    });
+};
 
 async function getFirstBuyTimestamp(userId: number, coinId: number): Promise<Date | undefined> {
     try {
-        const [firstBuy] = await db
-            .select({ timestamp: transaction.timestamp })
+        const [firstBuy] = await db.select({ timestamp: transaction.timestamp })
             .from(transaction)
-            .where(
-                and(
-                    eq(transaction.userId, userId),
-                    eq(transaction.coinId, coinId),
-                    eq(transaction.type, 'BUY')
-                )
-            )
-            .orderBy(asc(transaction.timestamp))
-            .limit(1);
-        return firstBuy?.timestamp ?? undefined;
+            .where(and(eq(transaction.userId, userId), eq(transaction.coinId, coinId), eq(transaction.type, 'BUY')))
+            .orderBy(asc(transaction.timestamp)).limit(1);
+        return firstBuy?.timestamp;
     } catch {
         return undefined;
     }

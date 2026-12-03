@@ -4,9 +4,10 @@ import { db } from '$lib/server/db';
 import { coin, user, priceHistory } from '$lib/server/db/schema';
 import { eq, count } from 'drizzle-orm';
 import { uploadCoinIcon, deleteObject } from '$lib/server/s3';
-import { FIXED_SUPPLY, STARTING_PRICE, INITIAL_LIQUIDITY, MAX_FILE_SIZE, getCreationFee } from '$lib/data/constants';
+import { BOT_INITIAL_LIQUIDITY, FIXED_SUPPLY, STARTING_PRICE, INITIAL_LIQUIDITY, MAX_FILE_SIZE, getCreationFee } from '$lib/data/constants';
 import { isNameAppropriate } from '$lib/server/moderation';
 import { checkAndAwardAchievements } from '$lib/server/achievements';
+import { formatTradeAmount, parseTradeAmount } from '$lib/utils/swap';
 
 async function validateInputs(name: string, symbol: string, iconFile: File | null) {
     if (!name || name.length < 2 || name.length > 255) {
@@ -65,19 +66,21 @@ export async function GET({ request }) {
 
     const userId = Number(session.user.id);
 
-    const [{ coinsCreated }] = await db
-        .select({ coinsCreated: count() })
-        .from(coin)
+    const [account] = await db.select({ isBot: user.isBot }).from(user).where(eq(user.id, userId));
+    if (!account) throw error(404, 'User not found');
+
+    const [{ coinsCreated }] = await db.select({ coinsCreated: count() }).from(coin)
         .where(eq(coin.creatorId, userId));
 
     const created = Number(coinsCreated);
     const creationFee = getCreationFee(created);
+    const liquidityDeposit = account.isBot ? BOT_INITIAL_LIQUIDITY : INITIAL_LIQUIDITY;
 
     return json({
         coinsCreated: created,
         creationFee,
-        liquidityDeposit: INITIAL_LIQUIDITY,
-        totalCost: creationFee + INITIAL_LIQUIDITY,
+        liquidityDeposit,
+        totalCost: creationFee + liquidityDeposit,
         nextCreationFee: getCreationFee(created + 1)
     });
 }
@@ -109,6 +112,8 @@ export async function POST({ request }) {
 
     let createdCoin: any;
     let creationFee = 0;
+    let liquidityDeposit = INITIAL_LIQUIDITY;
+    let supply = FIXED_SUPPLY;
 
     try {
         await db.transaction(async (tx) => {
@@ -118,7 +123,7 @@ export async function POST({ request }) {
             }
 
             const [userData] = await tx
-                .select({ baseCurrencyBalance: user.baseCurrencyBalance })
+                .select({ baseCurrencyBalance: user.baseCurrencyBalance, isBot: user.isBot })
                 .from(user)
                 .where(eq(user.id, userId))
                 .for('update')
@@ -134,16 +139,21 @@ export async function POST({ request }) {
                 .where(eq(coin.creatorId, userId));
 
             creationFee = getCreationFee(Number(coinsCreated));
-            const totalCost = creationFee + INITIAL_LIQUIDITY;
+            if (userData.isBot) {
+                liquidityDeposit = BOT_INITIAL_LIQUIDITY;
+                supply = Math.round(liquidityDeposit / STARTING_PRICE);
+            }
+            const totalCost = creationFee + liquidityDeposit;
+            const cost = parseTradeAmount(totalCost)!;
 
-            const currentBalance = Number(userData.baseCurrencyBalance);
-            if (currentBalance < totalCost) {
-                throw error(400, `Insufficient funds. You need $${totalCost.toFixed(2)} (a $${creationFee.toFixed(2)} creation fee for coin #${Number(coinsCreated) + 1} plus $${INITIAL_LIQUIDITY.toFixed(2)} of liquidity) but only have $${currentBalance.toFixed(2)}.`);
+            const currentBalance = parseTradeAmount(userData.baseCurrencyBalance) ?? 0n;
+            if (currentBalance < cost) {
+                throw error(400, `Insufficient funds. You need $${totalCost.toFixed(2)} (a $${creationFee.toFixed(2)} creation fee for coin #${Number(coinsCreated) + 1} plus $${liquidityDeposit.toFixed(2)} of liquidity) but only have $${formatTradeAmount(currentBalance)}.`);
             }
 
             await tx.update(user)
                 .set({
-                    baseCurrencyBalance: (currentBalance - totalCost).toString(),
+                    baseCurrencyBalance: formatTradeAmount(currentBalance - cost),
                     updatedAt: new Date()
                 })
                 .where(eq(user.id, userId));
@@ -151,14 +161,14 @@ export async function POST({ request }) {
             const [newCoin] = await tx.insert(coin).values({
                 name,
                 symbol: normalizedSymbol,
-                icon: iconKey,
+                icon: iconKey ?? (userData.isBot ? `https://api.dicebear.com/9.x/shapes/svg?seed=${normalizedSymbol}` : null),
                 creatorId: userId,
-                initialSupply: FIXED_SUPPLY.toString(),
-                circulatingSupply: FIXED_SUPPLY.toString(),
+                initialSupply: supply.toString(),
+                circulatingSupply: supply.toString(),
                 currentPrice: STARTING_PRICE.toString(),
-                marketCap: (FIXED_SUPPLY * STARTING_PRICE).toString(),
-                poolCoinAmount: FIXED_SUPPLY.toString(),
-                poolBaseCurrencyAmount: INITIAL_LIQUIDITY.toString(),
+                marketCap: liquidityDeposit.toString(),
+                poolCoinAmount: supply.toString(),
+                poolBaseCurrencyAmount: liquidityDeposit.toString(),
                 tradingUnlocksAt: new Date(Date.now() + 60 * 1000), // 1 minute from now
                 isLocked: true
             }).returning();
@@ -189,9 +199,9 @@ export async function POST({ request }) {
             icon: createdCoin.icon
         },
         feePaid: creationFee,
-        liquidityDeposited: INITIAL_LIQUIDITY,
+        liquidityDeposited: liquidityDeposit,
         initialPrice: STARTING_PRICE,
-        supply: FIXED_SUPPLY,
+        supply,
         message: "Coin created! All tokens are in the liquidity pool. Buy some if you want to hold them."
     });
 }

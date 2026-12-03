@@ -114,6 +114,7 @@ export async function GET({ request }) {
 
     return json({
         baseCurrencyBalance,
+        baseCurrencyBalanceExact: userData[0].baseCurrencyBalance,
         totalCoinValue,
         totalValue: baseCurrencyBalance + totalCoinValue,
         coinHoldings,

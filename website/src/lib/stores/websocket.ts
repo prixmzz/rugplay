@@ -6,8 +6,10 @@ import { NEW_ACHIEVEMENTS_COUNT } from './achievements';
 import { USER_DATA } from './user-data';
 import { toast } from 'svelte-sonner';
 import { goto } from '$app/navigation';
+import { SIDEBAR_TRADE_MIN_VALUE } from '$lib/data/constants';
 
 export interface LiveTrade {
+    id?: number;
     type: 'BUY' | 'SELL' | 'TRANSFER_IN' | 'TRANSFER_OUT';
     username: string;
     amount: number;
@@ -30,6 +32,8 @@ export interface PriceUpdate {
     volume24h: number;
     poolCoinAmount?: number;
     poolBaseCurrencyAmount?: number;
+    poolCoinAmountExact?: string;
+    poolBaseCurrencyAmountExact?: string;
 }
 
 export interface ArcadeActivity {
@@ -135,10 +139,11 @@ export async function loadInitialTrades(mode: 'preview' | 'expanded' = 'preview'
         const params = new URLSearchParams();
 
         if (mode === 'preview') {
-            params.set('limit', '5');
-            params.set('minValue', '1000');
+            params.set('limit', String(MAX_LIVE_TRADES));
+            params.set('minValue', String(SIDEBAR_TRADE_MIN_VALUE));
+            params.set('includeBotSwaps', 'true');
         } else {
-            params.set('limit', '100');
+            params.set('limit', String(MAX_ALL_TRADES));
         }
 
         const response = await fetch(`/api/trades/recent?${params.toString()}`);
@@ -147,9 +152,9 @@ export async function loadInitialTrades(mode: 'preview' | 'expanded' = 'preview'
             const { trades } = await response.json();
 
             if (mode === 'preview') {
-                liveTradesStore.set(trades);
+                liveTradesStore.update(current => mergeTrades(current, trades, MAX_LIVE_TRADES));
             } else {
-                allTradesStore.set(trades);
+                allTradesStore.update(current => mergeTrades(current, trades, MAX_ALL_TRADES));
             }
         }
 
@@ -187,10 +192,15 @@ function sendMessage(message: object): void {
     }
 }
 
-function subscribeToChannels(): void {
-    sendMessage({ type: 'subscribe', channel: 'trades:all' });
-    sendMessage({ type: 'subscribe', channel: 'trades:large' });
-    sendMessage({ type: 'set_coin', coinSymbol: activeCoin });
+function mergeTrades(current: LiveTrade[], incoming: LiveTrade[], limit: number): LiveTrade[] {
+    const byId = new Map<number | string, LiveTrade>();
+    for (const trade of [...current, ...incoming]) {
+        const key = trade.id ?? `${trade.timestamp}-${trade.userId}-${trade.coinSymbol}-${trade.type}`;
+        byId.set(key, trade);
+    }
+    return [...byId.values()]
+        .sort((a, b) => b.timestamp - a.timestamp || (b.id ?? 0) - (a.id ?? 0))
+        .slice(0, limit);
 }
 
 function handleTradeMessage(message: any): void {
@@ -200,9 +210,9 @@ function handleTradeMessage(message: any): void {
     };
 
     if (message.type === 'live-trade') {
-        liveTradesStore.update(trades => [trade, ...trades.slice(0, MAX_LIVE_TRADES - 1)]);
+        liveTradesStore.update(trades => mergeTrades(trades, [trade], MAX_LIVE_TRADES));
     } else if (message.type === 'all-trades') {
-        allTradesStore.update(trades => [trade, ...trades.slice(0, MAX_ALL_TRADES - 1)]);
+        allTradesStore.update(trades => mergeTrades(trades, [trade], MAX_ALL_TRADES));
     }
 }
 
@@ -221,7 +231,9 @@ function handlePriceUpdateMessage(message: any): void {
         change24h: message.change24h,
         volume24h: message.volume24h,
         poolCoinAmount: message.poolCoinAmount,
-        poolBaseCurrencyAmount: message.poolBaseCurrencyAmount
+        poolBaseCurrencyAmount: message.poolBaseCurrencyAmount,
+        poolCoinAmountExact: message.poolCoinAmountExact,
+        poolBaseCurrencyAmountExact: message.poolBaseCurrencyAmountExact
     };
 
     priceUpdatesStore.update(updates => ({
@@ -334,6 +346,7 @@ function connect(): void {
 
     if (!WEBSOCKET_URL) {
         console.error('PUBLIC_WEBSOCKET_URL is not set');
+        void loadInitialTrades();
         return;
     }
 
@@ -347,13 +360,12 @@ function connect(): void {
     socket = new WebSocket(WEBSOCKET_URL);
     const currentSocket = socket;
 
-    loadInitialTrades();
-
     socket.onopen = () => {
         console.log('WebSocket connected');
         isConnectedStore.set(true);
         clearReconnectTimer();
-        subscribeToChannels();
+        sendMessage({ type: 'set_coin', coinSymbol: activeCoin });
+        void loadInitialTrades();
         
         void authenticateUser(get(USER_DATA)?.id?.toString());
     };
@@ -371,6 +383,7 @@ function connect(): void {
     socket.onerror = (error) => {
         console.error('WebSocket error:', error);
         isConnectedStore.set(false);
+        void loadInitialTrades();
     };
 }
 

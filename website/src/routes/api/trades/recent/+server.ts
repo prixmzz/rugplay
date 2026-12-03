@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { transaction, user, coin } from '$lib/server/db/schema';
-import { desc, gte, eq } from 'drizzle-orm';
+import { and, desc, gte, eq, inArray, or } from 'drizzle-orm';
 import { validateSearchParams } from '$lib/utils/validation';
 
 export async function GET({ url }) {
@@ -9,13 +9,17 @@ export async function GET({ url }) {
     const requestedLimit = params.getPositiveInt('limit', 100);
     const limit = Math.min(requestedLimit, 1000);
     const minValue = params.getNonNegativeFloat('minValue', 0);
+    const includeBotSwaps = url.searchParams.get('includeBotSwaps') === 'true';
+    const minimum = gte(transaction.totalBaseCurrencyAmount, minValue.toString());
 
     try {
         const trades = await db
             .select({
+                id: transaction.id,
                 type: transaction.type,
                 username: user.username,
                 userImage: user.image,
+                isBot: user.isBot,
                 amount: transaction.quantity,
                 coinSymbol: coin.symbol,
                 coinName: coin.name,
@@ -30,16 +34,20 @@ export async function GET({ url }) {
             .innerJoin(coin, eq(coin.id, transaction.coinId))
             .where(
                 minValue > 0
-                    ? gte(transaction.totalBaseCurrencyAmount, minValue.toString())
+                    ? includeBotSwaps
+                        ? or(minimum, and(eq(user.isBot, true), inArray(transaction.type, ['BUY', 'SELL'])))
+                        : minimum
                     : undefined
             )
-            .orderBy(desc(transaction.timestamp))
+            .orderBy(desc(transaction.timestamp), desc(transaction.id))
             .limit(limit);
 
         const formattedTrades = trades.map(trade => ({
-            type: trade.type as 'BUY' | 'SELL' | 'TRANSFER_IN' | 'TRANSFER_OUT',
+            id: trade.id,
+            type: trade.type,
             username: trade.username,
             userImage: trade.userImage,
+            isBot: trade.isBot,
             amount: Number(trade.amount),
             coinSymbol: trade.coinSymbol,
             coinName: trade.coinName,

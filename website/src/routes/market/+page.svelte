@@ -203,7 +203,7 @@
 		goto(url.toString(), { noScroll: true, replaceState: true });
 	}
 	let quickTradeCoin = $state<any>(null);
-	let quickTradeHolding = $state(0);
+	let quickTradeHolding = $state<string | number>(0);
 	let quickTradeOpen = $state(false);
 	let quickTradeType = $state<'BUY' | 'SELL'>('BUY');
 
@@ -219,7 +219,7 @@
 			const { coin: details } = await coinResponse.json();
 			const holding = holdingResponse.ok ? await holdingResponse.json() : null;
 			quickTradeCoin = details;
-			quickTradeHolding = holding?.quantity ?? 0;
+			quickTradeHolding = holding?.quantityExact ?? holding?.quantity ?? 0;
 			quickTradeType = 'BUY';
 			quickTradeOpen = true;
 		} catch (e) {

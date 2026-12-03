@@ -49,7 +49,7 @@ export async function GET({ request, params }) {
 		}
 	}
 
-	return json({ quantity, costBasis }, {
+	return json({ quantity, quantityExact: holding?.quantity ?? '0', costBasis }, {
 		headers: { 'Cache-Control': 'private, no-store' }
 	});
 }

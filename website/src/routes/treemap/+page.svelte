@@ -13,7 +13,7 @@
 		ChartColumnIcon,
 		FullScreenIcon,
 	} from '@hugeicons/core-free-icons';
-	import { formatValue } from '$lib/utils';
+	import { formatChange, formatValue } from '$lib/utils';
 	import { allTradesStore } from '$lib/stores/websocket';
 	import { Button } from '$lib/components/ui/button';
 	import SEO from '$lib/components/self/SEO.svelte';
@@ -36,26 +36,36 @@
 	let isFullscreen = $state(false);
 	let fullscreenContainer: HTMLDivElement;
 
+	let tileWeights = $derived.by(() => {
+		const caps = coins.map(({ marketCap }) => Number.isFinite(marketCap) && marketCap > 0 ? marketCap : 0);
+		const largest = Math.max(0, ...caps);
+		const weights = caps.map((cap) => largest > 0 ? Math.sqrt(cap / largest) : 1);
+		const total = weights.reduce((sum, weight) => sum + weight, 0);
+		// Share 60% of the chart evenly; use the rest to show relative market size.
+		return weights.map((weight) => 60 / weights.length + 40 * weight / total);
+	});
+
 	let treemapOptions = $derived({
 		series: [
 			{
-				data: coins.map((coin) => {
+				data: coins.map((coin, index) => {
 					const change = coin.priceChange24h;
+					const y = tileWeights[index];
 
 					if (Math.abs(change) < 0.5) {
-						return { x: coin.symbol, y: coin.marketCap, fillColor: 'rgba(107,114,128,0.3)' };
+						return { x: coin.symbol, y, fillColor: 'rgba(107,114,128,0.3)' };
 					}
 
 					const intensity = Math.min(Math.abs(change) / 100, 1);
 					const alpha = 0.3 + intensity * 0.7;
 
 					const base = change >= 0 ? '16,163,74' : '220,38,38';
-					return { x: coin.symbol, y: coin.marketCap, fillColor: `rgba(${base},${alpha})` };
+					return { x: coin.symbol, y, fillColor: `rgba(${base},${alpha})` };
 				})
 			}
 		],
 		chart: {
-			height: isFullscreen ? window.innerHeight - 300 : 600,
+			height: isFullscreen ? Math.max(240, window.innerHeight - 230) : 600,
 			type: 'treemap',
 			toolbar: {
 				show: false
@@ -82,18 +92,13 @@
 				fontWeight: 'bold',
 				colors: ['#ffffff']
 			},
-			formatter: function (text: string, op: any) {
-				const coin = coins.find((c) => c.symbol === text);
-				if (!coin) return [text];
-				const changeSign = coin.priceChange24h >= 0 ? '+' : '';
-				return [text, `${changeSign}${coin.priceChange24h.toFixed(2)}%`];
-			},
-			offsetY: -4
+			formatter: (symbol: string) => symbol
 		},
 		plotOptions: {
 			treemap: {
 				distributed: true,
-				enableShades: false
+				enableShades: false,
+				dataLabels: { format: 'truncate' }
 			}
 		},
 		legend: {
@@ -101,12 +106,11 @@
 		},
 		tooltip: {
 			enabled: true,
-			custom: function ({ seriesIndex, dataPointIndex }: any) {
+			custom: function ({ dataPointIndex }: { dataPointIndex: number }) {
 				const coin = coins[dataPointIndex];
 				if (!coin) return '';
 
 				const changeColor = coin.priceChange24h >= 0 ? '#22c55e' : '#ef4444';
-				const changeSign = coin.priceChange24h >= 0 ? '+' : '';
 
 				return `
 					<div class="p-3 bg-card border rounded-md shadow-lg">
@@ -116,7 +120,7 @@
 							<div>Price: <span class="font-mono">${formatValue(coin.currentPrice)}</span></div>
 							<div>Market Cap: <span class="font-mono">${formatValue(coin.marketCap)}</span></div>
 							<div>24h Volume: <span class="font-mono">${formatValue(coin.volume24h)}</span></div>
-							<div>24h Change: <span class="font-mono" style="color: ${changeColor}">${changeSign}${coin.priceChange24h.toFixed(2)}%</span></div>
+							<div>24h Change: <span class="font-mono" style="color: ${changeColor}">${formatChange(coin.priceChange24h)}</span></div>
 						</div>
 					</div>
 				`;
@@ -254,8 +258,7 @@
 				</div>
 			</div>
 			<p class="text-muted-foreground">
-				Visual representation of the cryptocurrency market. Size indicates market cap, color shows
-				24h price change.
+				Tile sizes are scaled by market cap to keep smaller coins visible. Color shows 24h price change.
 			</p>
 			{#if coins.length > 0}
 				<p class="text-muted-foreground mt-1 text-sm">

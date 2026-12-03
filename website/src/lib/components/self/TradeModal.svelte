@@ -10,6 +10,14 @@
 	import { toast } from 'svelte-sonner';
 	import { haptic } from '$lib/stores/haptics';
 	import { SWAP_FEE_RATE } from '$lib/data/constants';
+	import { formatChange } from '$lib/utils';
+	import {
+		coinsForSellProceeds,
+		formatTradeAmount,
+		MAX_TRADE_UNITS,
+		parseTradeAmount,
+		quoteSwap
+	} from '$lib/utils/swap';
 
 	let {
 		open = $bindable(false),
@@ -21,15 +29,22 @@
 	} = $props<{
 		open?: boolean;
 		type: 'BUY' | 'SELL';
-		coin: any;
-		userHolding?: number;
+		coin: {
+			symbol: string;
+			currentPrice: number;
+			poolCoinAmount: number;
+			poolBaseCurrencyAmount: number;
+			poolCoinAmountExact?: string;
+			poolBaseCurrencyAmountExact?: string;
+		};
+		userHolding?: number | string;
 		switchable?: boolean;
 		onSuccess?: () => void;
 	}>();
 
 	function switchType(next: 'BUY' | 'SELL') {
 		if (next === type || loading) return;
-		if (next === 'SELL' && userHolding <= 0) return;
+		if (next === 'SELL' && holding === 0n) return;
 		haptic.trigger('selection');
 		amount = '';
 		type = next;
@@ -49,77 +64,42 @@
 
 	let sellByDollar = $state(false);
 
-	let numericAmount = $derived(parseFloat(amount) || 0);
-	let currentPrice = $derived(coin.currentPrice || 0);
-
-	let maxSellableAmount = $derived(
-		type === 'SELL' && coin
-			? Math.min(userHolding, Math.floor(Number(coin.poolCoinAmount) * 0.995))
-			: userHolding
-	);
-
-	let effectiveSellCoinAmount = $derived(() => {
-		if (type !== 'SELL' || !sellByDollar || numericAmount <= 0) return numericAmount;
-		const poolCoin = Number(coin.poolCoinAmount);
-		const poolBase = Number(coin.poolBaseCurrencyAmount);
-		if (poolCoin <= 0 || poolBase <= 0) return 0;
-		const k = poolCoin * poolBase;
-
-		// The typed figure is what the seller wants to *receive*, so the pool has to
-		// give up more than that to cover the fee taken off the top.
-		const grossNeeded = numericAmount / (1 - SWAP_FEE_RATE);
-
-		const targetBase = poolBase - grossNeeded;
-		if (targetBase <= 0) return maxSellableAmount;
-		const requiredCoins = k / targetBase - poolCoin;
-		return Math.max(0, requiredCoins);
+	let pool = $derived({
+		coins: parseTradeAmount(coin.poolCoinAmountExact ?? coin.poolCoinAmount) ?? 0n,
+		cash: parseTradeAmount(coin.poolBaseCurrencyAmountExact ?? coin.poolBaseCurrencyAmount) ?? 0n
 	});
-
-	let estimatedResult = $derived(
-		sellByDollar && type === 'SELL'
-			? calculateEstimate(effectiveSellCoinAmount(), type, currentPrice)
-			: calculateEstimate(numericAmount, type, currentPrice)
-	);
-	let hasValidAmount = $derived(numericAmount > 0);
-	let userBalance = $derived($PORTFOLIO_SUMMARY ? $PORTFOLIO_SUMMARY.baseCurrencyBalance : 0);
-	let hasEnoughFunds = $derived(() => {
-		if (type === 'BUY') return numericAmount <= userBalance;
-		if (sellByDollar) {
-			return effectiveSellCoinAmount() <= userHolding;
-		}
-		return numericAmount <= userHolding;
+	let spotPrice = $derived(pool.coins > 0n && pool.cash > 0n ? Number(pool.cash) / Number(pool.coins) : coin.currentPrice);
+	let displayedPrice = $derived(spotPrice > 0 && spotPrice < 1e-8
+		? spotPrice.toExponential(3)
+		: spotPrice.toLocaleString(undefined, { maximumFractionDigits: 8 }));
+	let holding = $derived(parseTradeAmount(userHolding) ?? 0n);
+	let userBalance = $derived(parseTradeAmount(
+		$PORTFOLIO_SUMMARY?.baseCurrencyBalanceExact ?? $PORTFOLIO_SUMMARY?.baseCurrencyBalance ?? 0
+	) ?? 0n);
+	let requested = $derived(parseTradeAmount(amount) ?? 0n);
+	let maxSellable = $derived(holding + pool.coins <= MAX_TRADE_UNITS ? holding : MAX_TRADE_UNITS - pool.coins);
+	let maxProceeds = $derived(quoteSwap('SELL', maxSellable, pool)?.cashAmount ?? 0n);
+	let maxRequest = $derived(type === 'BUY' ? userBalance : sellByDollar ? maxProceeds : maxSellable);
+	let tradeAmount = $derived.by(() => {
+		if (type === 'BUY' || !sellByDollar) return requested;
+		if (requested > 0n && requested === maxProceeds) return maxSellable;
+		return coinsForSellProceeds(requested, pool) ?? 0n;
 	});
-	let canTrade = $derived(hasValidAmount && hasEnoughFunds() && !loading);
-
-	let priceImpact = $derived.by(() => {
-		if (!hasValidAmount) return 0;
-		const poolCoin = Number(coin.poolCoinAmount);
-		const poolBase = Number(coin.poolBaseCurrencyAmount);
-		if (poolCoin <= 0 || poolBase <= 0) return 0;
-		const k = poolCoin * poolBase;
-
-		let newPoolCoin: number;
-		let newPoolBase: number;
-		if (type === 'BUY') {
-			newPoolBase = poolBase + numericAmount * (1 - SWAP_FEE_RATE);
-			newPoolCoin = k / newPoolBase;
-		} else {
-			newPoolCoin = poolCoin + (sellByDollar ? effectiveSellCoinAmount() : numericAmount);
-			newPoolBase = k / newPoolCoin;
-		}
-
-		const impact = (newPoolBase / newPoolCoin / (poolBase / poolCoin) - 1) * 100;
-		return Number.isFinite(impact) ? impact : 0;
-	});
+	let estimate = $derived(requested <= maxRequest ? quoteSwap(type, tradeAmount, pool) : null);
+	let canTrade = $derived(estimate !== null && !loading);
+	let priceImpact = $derived(estimate?.priceImpact ?? 0);
+	let displayedImpact = $derived(priceImpact >= 1e12
+		? `+${priceImpact.toExponential(2)}%`
+		: formatChange(priceImpact));
 	let priceImpactSeverity = $derived(
 		Math.abs(priceImpact) >= 15 ? 'high' : Math.abs(priceImpact) >= 5 ? 'medium' : 'low'
 	);
 
 	const QUICK_AMOUNTS = [
-		{ label: '25%', fraction: 0.25 },
-		{ label: '50%', fraction: 0.5 },
-		{ label: '75%', fraction: 0.75 },
-		{ label: 'Max', fraction: 1 }
+		{ label: '25%', percent: 25n },
+		{ label: '50%', percent: 50n },
+		{ label: '75%', percent: 75n },
+		{ label: 'Max', percent: 100n }
 	];
 
 	$effect(() => {
@@ -129,32 +109,6 @@
 			sellByDollar = preferredSellByDollar();
 		}
 	});
-
-	function calculateEstimate(amount: number, tradeType: 'BUY' | 'SELL', price: number) {
-		if (!amount || !price || !coin) return { result: 0, fee: 0 };
-
-		const poolCoin = Number(coin.poolCoinAmount);
-		const poolBase = Number(coin.poolBaseCurrencyAmount);
-
-		if (poolCoin <= 0 || poolBase <= 0) return { result: 0, fee: 0 };
-
-		const k = poolCoin * poolBase;
-
-		if (tradeType === 'BUY') {
-			// Fee is skimmed before the money reaches the pool, so only the net swaps
-			const fee = amount * SWAP_FEE_RATE;
-			const newPoolBase = poolBase + (amount - fee);
-			const newPoolCoin = k / newPoolBase;
-			return { result: poolCoin - newPoolCoin, fee };
-		} else {
-			// Pool pays out in full, then the fee is skimmed off what reaches the seller
-			const newPoolCoin = poolCoin + amount;
-			const newPoolBase = k / newPoolCoin;
-			const gross = poolBase - newPoolBase;
-			const fee = gross * SWAP_FEE_RATE;
-			return { result: gross - fee, fee };
-		}
-	}
 
 	function handleClose() {
 		open = false;
@@ -167,10 +121,6 @@
 
 		loading = true;
 		try {
-			const tradeAmount = (type === 'SELL' && sellByDollar)
-				? effectiveSellCoinAmount()
-				: numericAmount;
-
 			const response = await fetch(`/api/coin/${coin.symbol}/trade`, {
 				method: 'POST',
 				headers: {
@@ -178,22 +128,22 @@
 				},
 				body: JSON.stringify({
 					type,
-					amount: tradeAmount
+					amount: formatTradeAmount(tradeAmount)
 				})
 			});
 
 			const result = await response.json();
 
 			if (!response.ok) {
-				throw new Error(result.message || 'Trade failed');
+				throw new Error(result.message || result.error || 'Trade failed');
 			}
 
 			haptic.trigger('success');
 			toast.success(`${type === 'BUY' ? 'Bought' : 'Sold'} successfully!`, {
 				description:
 					type === 'BUY'
-						? `Purchased ${result.coinsBought.toFixed(6)} ${coin.symbol} for $${result.totalCost.toFixed(6)}`
-						: `Sold ${result.coinsSold.toFixed(6)} ${coin.symbol} for $${result.totalReceived.toFixed(6)}`
+						? `Purchased ${result.coinAmountExact ?? result.coinsBought} ${coin.symbol} for $${result.cashAmountExact ?? result.totalCost}`
+						: `Sold ${result.coinAmountExact ?? result.coinsSold} ${coin.symbol} for $${result.cashAmountExact ?? result.totalReceived}`
 			});
 
 			onSuccess?.();
@@ -208,21 +158,13 @@
 		}
 	}
 
-	function setQuickAmount(fraction: number) {
+	function setQuickAmount(percent: bigint) {
 		haptic.trigger('selection');
-		if (fraction >= 1) {
-			setMaxAmount();
-			return;
-		}
-
-		if (type === 'BUY') {
-			amount = (Math.floor(userBalance * fraction * 100) / 100).toFixed(2);
-		} else if (sellByDollar) {
-			const est = calculateEstimate(maxSellableAmount * fraction, 'SELL', currentPrice);
-			amount = (Math.floor(est.result * 100) / 100).toFixed(2);
-		} else {
-			amount = Number((maxSellableAmount * fraction).toFixed(8)).toString();
-		}
+		const quantity = (type === 'BUY' ? userBalance : maxSellable) * percent / 100n;
+		const quickAmount = type === 'SELL' && sellByDollar
+			? quoteSwap('SELL', quantity, pool)?.cashAmount ?? 0n
+			: quantity;
+		amount = quickAmount > 0n ? formatTradeAmount(quickAmount) : '';
 	}
 
 	function toggleSellMode() {
@@ -239,19 +181,6 @@
 		if (event.key === 'Enter' && !event.isComposing) {
 			event.preventDefault();
 			handleTrade();
-		}
-	}
-
-	function setMaxAmount() {
-		if (type === 'SELL') {
-			if (sellByDollar) {
-				const est = calculateEstimate(maxSellableAmount, 'SELL', currentPrice);
-				amount = (Math.floor(est.result * 100) / 100).toFixed(2);
-			} else {
-				amount = maxSellableAmount.toString();
-			}
-		} else if ($PORTFOLIO_SUMMARY) {
-			amount = userBalance.toString();
 		}
 	}
 
@@ -273,7 +202,7 @@
 				{/if}
 			</Dialog.Title>
 			<Dialog.Description>
-				Current price: ${coin.currentPrice.toFixed(6)} per {coin.symbol}
+				Current price: ${displayedPrice} per {coin.symbol}
 			</Dialog.Description>
 		</Dialog.Header>
 
@@ -295,7 +224,7 @@
 						type="button"
 						role="tab"
 						aria-selected={type === 'SELL'}
-						disabled={userHolding <= 0}
+						disabled={holding === 0n}
 						class="rounded-md py-2 text-sm font-semibold transition-colors disabled:opacity-40 {type ===
 						'SELL'
 							? 'bg-background text-red-500 shadow-sm'
@@ -310,22 +239,20 @@
 			<!-- Amount Input -->
 			<div class="space-y-2">
 				<Label for="amount">
-					{type === 'BUY' ? 'Amount to spend ($)' : (sellByDollar ? 'Dollar amount to receive ($)' : `Amount (${coin.symbol})`)}
+					{type === 'BUY' ? 'Amount to spend ($)' : (sellByDollar ? 'Target proceeds ($)' : `Amount (${coin.symbol})`)}
 				</Label>
 				<div class="flex gap-2">
 					<Input
 						id="amount"
-						type="number"
+						type="text"
 						inputmode="decimal"
-						step={type === 'BUY' || sellByDollar ? '0.01' : '1'}
-						min="0"
 						bind:value={amount}
 						placeholder="0.00"
 						class="flex-1"
 						onkeydown={handleAmountKeydown}
 					/>
 					{#if type === 'SELL'}
-						<Button variant="outline" size="icon" class="h-9 w-9 shrink-0" onclick={toggleSellMode}>
+						<Button variant="outline" size="icon" class="h-9 w-9 shrink-0" aria-label={sellByDollar ? 'Sell by token amount' : 'Sell by dollar amount'} onclick={toggleSellMode}>
 							{#key sellByDollar}
 								<HugeiconsIcon icon={sellByDollar ? Dollar02Icon : Coins01Icon} class="h-4 w-4" />
 							{/key}
@@ -339,7 +266,7 @@
 							size="sm"
 							class="h-10 text-sm sm:h-7 sm:text-xs"
 							disabled={loading}
-							onclick={() => setQuickAmount(quick.fraction)}
+							onclick={() => setQuickAmount(quick.percent)}
 						>
 							{quick.label}
 						</Button>
@@ -347,42 +274,48 @@
 				</div>
 				{#if type === 'SELL'}
 					<p class="text-muted-foreground text-xs">
-						Available: {userHolding.toFixed(6)}
+						Available: {formatTradeAmount(holding)}
 						{coin.symbol}
-						{#if maxSellableAmount < userHolding}
-							<br />Max sellable: {maxSellableAmount.toFixed(0)} {coin.symbol} (pool limit)
+						{#if sellByDollar}
+							<br />Max proceeds: ${formatTradeAmount(maxProceeds)}
+						{:else if maxSellable < holding}
+							<br />Max per trade: {formatTradeAmount(maxSellable)} {coin.symbol}
 						{/if}
 					</p>
 				{:else if $PORTFOLIO_SUMMARY}
 					<p class="text-muted-foreground text-xs">
-						Balance: ${userBalance.toFixed(6)}
+						Balance: ${formatTradeAmount(userBalance)}
 					</p>
 				{/if}
 			</div>
 
 			<!-- Estimated Cost/Return with explicit fees -->
-			{#if hasValidAmount}
+			{#if estimate}
 				<div class="bg-muted/50 rounded-lg p-3">
-					<div class="flex items-center justify-between">
+					<div class="flex items-center justify-between gap-2">
 						<span class="text-sm font-medium">
 							{type === 'BUY' ? `${coin.symbol} you'll get:` : (sellByDollar ? `${coin.symbol} to sell:` : "You'll receive:")}
 						</span>
-						<span class="font-bold">
-							{#if type === 'BUY'}
-								~{estimatedResult.result.toFixed(6)} {coin.symbol}
-							{:else if sellByDollar}
-								~{effectiveSellCoinAmount().toFixed(6)} {coin.symbol}
+						<span class="text-right font-bold break-all">
+							{#if type === 'BUY' || sellByDollar}
+								~{formatTradeAmount(estimate.coinAmount)} {coin.symbol}
 							{:else}
-								~${estimatedResult.result.toFixed(6)}
+								~${formatTradeAmount(estimate.cashAmount)}
 							{/if}
 						</span>
 					</div>
-					<div class="mt-1 flex items-center justify-between">
+					{#if type === 'SELL' && sellByDollar}
+						<div class="text-muted-foreground mt-1 flex justify-between gap-2 text-xs">
+							<span>Estimated proceeds</span>
+							<span class="text-right break-all">${formatTradeAmount(estimate.cashAmount)}</span>
+						</div>
+					{/if}
+					<div class="mt-1 flex items-center justify-between gap-2">
 						<span class="text-muted-foreground text-xs">
 							Trading fee ({(SWAP_FEE_RATE * 100).toFixed(1)}%)
 						</span>
-						<span class="text-muted-foreground text-xs">
-							-${estimatedResult.fee.toFixed(6)}
+						<span class="text-muted-foreground text-right text-xs break-all">
+							${formatTradeAmount(estimate.fee)}
 						</span>
 					</div>
 					<div class="mt-1 flex items-center justify-between">
@@ -394,20 +327,24 @@
 									? 'font-medium text-amber-500'
 									: 'text-muted-foreground'}"
 						>
-							{priceImpact >= 0 ? '+' : ''}{priceImpact.toFixed(2)}%
+							{displayedImpact}
 						</span>
 					</div>
 					<p class="text-muted-foreground mt-1 text-xs">
-						AMM estimation - includes slippage from pool impact and the {(
-							SWAP_FEE_RATE * 100
-						).toFixed(1)}% trading fee
+						The estimate includes fees. Price impact is the expected change in the pool price.
 					</p>
 				</div>
 			{/if}
 
-			{#if !hasEnoughFunds() && hasValidAmount}
+			{#if amount.trim() && !estimate}
 				<Badge variant="destructive" class="text-xs">
-					{type === 'BUY' ? 'Insufficient funds' : 'Insufficient coins'}
+					{#if requested === 0n}
+						Enter an amount in the supported range
+					{:else if requested > maxRequest}
+						{type === 'BUY' ? 'Insufficient funds' : sellByDollar ? 'Above max proceeds' : 'Above max sellable amount'}
+					{:else}
+						Amount is too small or exceeds the pool’s trading range
+					{/if}
 				</Badge>
 			{/if}
 		</div>

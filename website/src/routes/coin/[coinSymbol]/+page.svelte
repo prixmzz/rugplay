@@ -52,7 +52,8 @@
 	let oldestTimestamp = $state<number | null>(data.oldestTimestamp ?? null);
 	let isLoadingHistory = $state(false);
 	let noMoreHistory = $state(false);
-	let userHolding = $state(0);
+	let userHoldingExact = $state<string | number>(0);
+	let userHolding = $derived(Number(userHoldingExact));
 	let userCostBasis = $state(0);
 	let chartRevision = $state(0);
 	let tradeOpen = $state(false);
@@ -107,7 +108,7 @@
 	});
 
 	$effect(() => {
-		userHolding = 0;
+		userHoldingExact = 0;
 		userCostBasis = 0;
 		void loadUserHolding();
 		return () => holdingController?.abort();
@@ -240,7 +241,7 @@
 		const userId = $USER_DATA?.id;
 		const symbol = coinSymbol;
 		if (!userId) {
-			userHolding = 0;
+			userHoldingExact = 0;
 			return;
 		}
 		const controller = new AbortController();
@@ -253,7 +254,7 @@
 			if (response.ok) {
 				const result = await response.json();
 				if (!controller.signal.aborted && $USER_DATA?.id === userId && coinSymbol === symbol) {
-					userHolding = result.quantity;
+					userHoldingExact = result.quantityExact ?? result.quantity;
 					userCostBasis = result.costBasis ?? 0;
 				}
 			}
@@ -267,13 +268,6 @@
 	}
 	function handlePriceUpdate(priceUpdate: PriceUpdate) {
 		if (coin && priceUpdate.coinSymbol === coinSymbol.toUpperCase()) {
-			// throttle updates to prevent excessive UI updates, 1s interval
-			const now = Date.now();
-			if (now - lastPriceUpdateTime < 1000) {
-				return;
-			}
-			lastPriceUpdateTime = now;
-
 			coin = {
 				...coin,
 				currentPrice: priceUpdate.currentPrice,
@@ -281,14 +275,21 @@
 				change24h: priceUpdate.change24h,
 				volume24h: priceUpdate.volume24h,
 				...(priceUpdate.poolCoinAmount !== undefined && {
-					poolCoinAmount: priceUpdate.poolCoinAmount
+					poolCoinAmount: priceUpdate.poolCoinAmount,
+					poolCoinAmountExact: priceUpdate.poolCoinAmountExact
 				}),
 				...(priceUpdate.poolBaseCurrencyAmount !== undefined && {
-					poolBaseCurrencyAmount: priceUpdate.poolBaseCurrencyAmount
+					poolBaseCurrencyAmount: priceUpdate.poolBaseCurrencyAmount,
+					poolBaseCurrencyAmountExact: priceUpdate.poolBaseCurrencyAmountExact
 				})
 			};
 
-			updateChartRealtime(priceUpdate.currentPrice);
+			// Keep trade quotes current even when chart redraws are throttled.
+			const now = Date.now();
+			if (now - lastPriceUpdateTime >= 1000) {
+				lastPriceUpdateTime = now;
+				updateChartRealtime(priceUpdate.currentPrice);
+			}
 		}
 	}
 
@@ -684,7 +685,7 @@
 		bind:type={tradeType}
 		switchable
 		{coin}
-		{userHolding}
+		userHolding={userHoldingExact}
 		onSuccess={handleTradeSuccess}
 	/>
 	{#if $USER_DATA?.isAdmin}

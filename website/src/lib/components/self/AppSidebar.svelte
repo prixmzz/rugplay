@@ -306,9 +306,9 @@
 							</div>
 						{/each}
 					{:else if $liveTradesStore.length === 0}
-						<div class="text-muted-foreground py-2 text-center text-xs">No big trades yet...</div>
+						<div class="text-muted-foreground py-2 text-center text-xs">No live trades yet...</div>
 					{:else}
-						{#each $liveTradesStore.slice(0, 5) as trade, index (`${trade.timestamp}-${trade.username}-${trade.coinSymbol}-${index}`)}
+						{#each $liveTradesStore as trade, index (trade.id ?? `${trade.timestamp}-${index}`)}
 							<button
 								onclick={() => handleTradeClick(trade.coinSymbol, trade)}
 								class="hover:bg-muted/50 flex w-full cursor-pointer items-center gap-2 rounded px-1 py-1 text-left text-xs transition-colors"
@@ -340,9 +340,9 @@
 										</Badge>
 									{/if}
 								</div>
-								<div class="flex-1 truncate">
+								<div class="min-w-0 flex-1">
 									<div class="flex items-center gap-1">
-										<span class="text-foreground font-medium">
+										<span class="text-foreground shrink-0 font-medium">
 											{formatValue(trade.totalValue)}
 										</span>
 										{#if trade.type === 'TRANSFER_IN' || trade.type === 'TRANSFER_OUT'}
@@ -356,10 +356,10 @@
 											<span class="text-muted-foreground">*{trade.coinSymbol}</span>
 											<span class="text-muted-foreground">by</span>
 										{/if}
-										<span class="text-muted-foreground">@{trade.username}</span>
 										{#if trade.isBot}
-											<Badge variant="outline" class="h-4 px-1 text-[9px]">BOT</Badge>
+											<Badge variant="outline" class="h-4 shrink-0 px-1 text-[9px]">BOT</Badge>
 										{/if}
+										<span class="text-muted-foreground truncate" title={`@${trade.username}`}>@{trade.username}</span>
 									</div>
 								</div>
 							</button>

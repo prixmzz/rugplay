@@ -113,7 +113,7 @@
 			id: 12,
 			title: 'Live Trades Feed',
 			description:
-				'Watch the Live Trades page to see real-time trading activity across all coins. This helps you spot trending coins and understand market sentiment. The sidebar shows $1,000+ trades, while the main feed displays every transaction.',
+				'Watch the Live Trades page to see real-time trading activity across all coins. This helps you spot trending coins and understand market sentiment. The sidebar shows bot trades and trades of $1,000 or more.',
 			icon: BarChartIcon,
             image: '/tips/live.avif'
 		},
@@ -121,7 +121,7 @@
 			id: 13,
 			title: 'Treemap Visualization',
 			description:
-				'The Treemap page shows a visual representation of the entire market. Larger squares represent higher market caps, and colors show price performance.',
+				'The Treemap page shows the market at a glance. Tile sizes are scaled by market cap to keep smaller coins visible, and colors show price performance.',
 			icon: BarChartIcon,
             image: '/tips/treemap.avif'
 		},
