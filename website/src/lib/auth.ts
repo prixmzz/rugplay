@@ -62,6 +62,7 @@ export const auth = betterAuth({
             username: { type: "string", required: true, input: false, defaultValue: () => generateUsername() },
             isAdmin: { type: "boolean", required: true, input: false, defaultValue: false },
             isBanned: { type: "boolean", required: false, input: false },
+            isBot: { type: "boolean", required: true, input: false, defaultValue: false },
             banReason: { type: "string", required: false, input: false },
             baseCurrencyBalance: { type: "string", required: false, input: false },
             bio: { type: "string", required: false, input: false },

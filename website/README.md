@@ -15,3 +15,7 @@ The website is built with SvelteKit. For complete local development and single-s
    ```
 
 5. Start the website with `npm run dev`. Run the WebSocket server separately as documented in the repository README.
+
+## Bot accounts
+
+Production runs twenty openly labeled bot accounts through the normal in-game APIs. It also seeds twenty-two stock-ticker coins with synthetic prices; they do not represent live market data, real stocks, or ownership. Apply the checked-in database migrations before starting the app. Set `BOTS_ENABLED=false` to disable automation; in development it is off unless explicitly set to `true`.

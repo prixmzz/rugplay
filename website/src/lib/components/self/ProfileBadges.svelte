@@ -12,6 +12,7 @@
 	import type { SeasonTrophyTier } from '$lib/data/seasons';
 	import { Trophy } from 'lucide-svelte';
 	import * as Tooltip from '$lib/components/ui/tooltip';
+	import { Badge } from '$lib/components/ui/badge';
 
 	let {
 		user,
@@ -48,6 +49,9 @@
 </script>
 
 <div class="flex items-center gap-1">
+	{#if user.isBot}
+		<Badge variant="outline" class="border-violet-500/50 text-violet-500 {badgeClass}">BOT</Badge>
+	{/if}
 	{#if showId}
 		<SilentBadge icon={HashtagIcon} class="text-muted-foreground {badgeClass}" text="#{user.id} to join" />
 	{/if}

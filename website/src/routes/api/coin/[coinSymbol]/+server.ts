@@ -1,7 +1,7 @@
 import type { RequestEvent } from './$types';
 import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
-import { coin, user, priceHistory, transaction } from '$lib/server/db/schema';
+import { coin, user, priceHistory, stockTracker, transaction } from '$lib/server/db/schema';
 import { eq, desc, and, gte, lt, sql } from 'drizzle-orm';
 import { timeToLocal } from '$lib/utils';
 
@@ -155,10 +155,12 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
                 creatorImage: user.image,
                 creatorNameColor: user.nameColor,
                 tradingUnlocksAt: coin.tradingUnlocksAt,
-                isLocked: coin.isLocked
+                isLocked: coin.isLocked,
+                stockTicker: stockTracker.ticker
             })
             .from(coin)
             .leftJoin(user, eq(coin.creatorId, user.id))
+            .leftJoin(stockTracker, eq(stockTracker.coinId, coin.id))
             .where(eq(coin.symbol, coinSymbol))
             .limit(1);
 

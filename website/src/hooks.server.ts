@@ -1,9 +1,11 @@
 import { auth } from "$lib/auth";
+import { env as privateEnv } from '$env/dynamic/private';
 import { resolveExpiredQuestions, processAccountDeletions, cleanupExpiredSessions } from "$lib/server/job";
 import { rolloverSeasons } from "$lib/server/seasons";
+import { runBotTick } from "$lib/server/bot-runtime";
 import { svelteKitHandler } from "better-auth/svelte-kit";
 import { redis } from "$lib/server/redis";
-import { building } from '$app/environment';
+import { building, dev } from '$app/environment';
 import { redirect, type Handle } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { user } from '$lib/server/db/schema';
@@ -65,6 +67,10 @@ async function initializeScheduler() {
 
         if (result === 'OK') {
             console.log(`🕐 Starting scheduler (PID: ${process.pid})`);
+            let botInterval: ReturnType<typeof setInterval> | null = null;
+            const botsEnabled = privateEnv.BOTS_ENABLED === undefined
+                ? !dev
+                : privateEnv.BOTS_ENABLED.toLowerCase() === 'true';
 
             // Renew lock periodically
             const renewInterval = setInterval(async () => {
@@ -77,6 +83,7 @@ async function initializeScheduler() {
                         clearInterval(renewInterval);
                         clearInterval(schedulerInterval);
                         clearInterval(minesCleanupInterval);
+                        if (botInterval) clearInterval(botInterval);
                         console.log('Lost scheduler lock, stopping...');
                     }
                 } catch (error) {
@@ -102,11 +109,20 @@ async function initializeScheduler() {
                 towerCleanupInactiveGames().catch(console.error);
             }, 60 * 1000);
 
+            if (botsEnabled) {
+                const tickBots = () => runBotTick().catch((error) => {
+                    console.error('Bot scheduler tick failed:', error);
+                });
+                tickBots();
+                botInterval = setInterval(tickBots, 60 * 1000);
+            }
+
             // Cleanup on process exit
             const cleanup = async () => {
                 clearInterval(renewInterval);
                 clearInterval(schedulerInterval);
                 clearInterval(minesCleanupInterval);
+                if (botInterval) clearInterval(botInterval);
                 const currentValue = await redis.get(lockKey);
                 if (currentValue === lockValue) {
                     await redis.del(lockKey);

@@ -18,6 +18,7 @@ export const user = pgTable("user", {
 	updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 	isAdmin: boolean("is_admin").default(false),
 	isBanned: boolean("is_banned").default(false),
+	isBot: boolean("is_bot").notNull().default(false),
 	banReason: text("ban_reason"),
 	baseCurrencyBalance: decimal("base_currency_balance", {
 		precision: 30,
@@ -67,6 +68,15 @@ export const user = pgTable("user", {
 		createdAtIdx: index("user_created_at_idx").on(table.createdAt),
 		updatedAtIdx: index("user_updated_at_idx").on(table.updatedAt),
 	};
+});
+
+export const botProfile = pgTable("bot_profile", {
+	userId: integer("user_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+	nextActionAt: timestamp("next_action_at", { withTimezone: true }).notNull().defaultNow(),
+	nextCoinAt: timestamp("next_coin_at", { withTimezone: true }).notNull().defaultNow(),
+	nextRugAt: timestamp("next_rug_at", { withTimezone: true }).notNull().defaultNow(),
+	lastSocialAt: timestamp("last_social_at", { withTimezone: true }),
+	actionCount: integer("action_count").notNull().default(0),
 });
 
 export const session = pgTable("session", {
@@ -145,6 +155,14 @@ export const coin = pgTable("coin", {
 		volume24hIdx: index("coin_volume24h_idx").on(table.volume24h),
 		createdAtIdx: index("coin_created_at_idx").on(table.createdAt),
 	};
+});
+
+export const stockTracker = pgTable("stock_tracker", {
+	ticker: varchar("ticker", { length: 10 }).primaryKey(),
+	coinId: integer("coin_id").notNull().unique().references(() => coin.id, { onDelete: "cascade" }),
+	basePrice: decimal("base_price", { precision: 30, scale: 8 }).notNull(),
+	referencePrice: decimal("reference_price", { precision: 30, scale: 8 }).notNull(),
+	lastUpdatedAt: timestamp("last_updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const userPortfolio = pgTable("user_portfolio", {
