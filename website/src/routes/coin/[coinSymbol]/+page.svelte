@@ -6,6 +6,7 @@
 	import * as Avatar from '$lib/components/ui/avatar';
 	import * as HoverCard from '$lib/components/ui/hover-card';
 	import TradeModal from '$lib/components/self/TradeModal.svelte';
+	import AdminCoinManageDialog from '$lib/components/self/AdminCoinManageDialog.svelte';
 	import CommentSection from '$lib/components/self/CommentSection.svelte';
 	import UserProfilePreview from '$lib/components/self/UserProfilePreview.svelte';
 	import UserName from '$lib/components/self/UserName.svelte';
@@ -55,6 +56,7 @@
 	let userCostBasis = $state(0);
 	let chartRevision = $state(0);
 	let tradeOpen = $state(false);
+	let adminManageOpen = $state(false);
 	let tradeType = $state<'BUY' | 'SELL'>('BUY');
 
 	function openTrade(side: 'BUY' | 'SELL') {
@@ -174,7 +176,7 @@
 					clearInterval(countdownInterval);
 					countdownInterval = null;
 					if (coin) {
-						coin = { ...coin, isLocked: false };
+						coin = { ...coin, isLocked: false, tradingUnlocksAt: null };
 					}
 				}
 			};
@@ -615,7 +617,12 @@
 	}
 
 	let isCreator = $derived(coin && $USER_DATA && coin.creatorId === Number($USER_DATA.id));
-	let isTradingLocked = $derived(coin?.isLocked && countdown !== null && countdown > 0);
+	let isTradingLocked = $derived(
+		Boolean(
+			coin?.isLocked &&
+				(!coin.tradingUnlocksAt || (countdown !== null && countdown > 0))
+		)
+	);
 	let canTrade = $derived(!isTradingLocked || isCreator);
 
 	let positionValue = $derived(userHolding * (coin?.currentPrice ?? 0));
@@ -680,6 +687,13 @@
 		{userHolding}
 		onSuccess={handleTradeSuccess}
 	/>
+	{#if $USER_DATA?.isAdmin}
+		<AdminCoinManageDialog
+			bind:open={adminManageOpen}
+			{coin}
+			onSuccess={() => loadCoinData({ recreateChart: true })}
+		/>
+	{/if}
 {/if}
 <div class="container mx-auto max-w-7xl py-6 sm:px-6">
 	{#if !coin}
@@ -735,6 +749,16 @@
 								/>
 								{watched ? 'Watching' : 'Watch'}
 							</Button>
+							{#if $USER_DATA?.isAdmin}
+								<Button
+									variant="outline"
+									size="sm"
+									class="h-7 px-2 text-xs"
+									onclick={() => (adminManageOpen = true)}
+								>
+									Manage
+								</Button>
+							{/if}
 						</div>
 					</div>
 				</div>

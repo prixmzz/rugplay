@@ -78,15 +78,19 @@ export async function POST({ params, request }) {
             throw error(400, 'This coin is delisted and cannot be traded');
         }
 
-        if (coinData.isLocked && coinData.tradingUnlocksAt && userId !== coinData.creatorId) {
+        if (coinData.isLocked && userId !== coinData.creatorId) {
+            if (!coinData.tradingUnlocksAt) {
+                throw error(400, 'Trading is locked by an administrator.');
+            }
+
             const unlockTime = new Date(coinData.tradingUnlocksAt);
             if (new Date() < unlockTime) {
                 const remainingSeconds = Math.ceil((unlockTime.getTime() - Date.now()) / 1000);
                 throw error(400, `Trading is locked. Unlocks in ${remainingSeconds} seconds.`);
             }
-            
+
             await tx.update(coin)
-                .set({ isLocked: false })
+                .set({ isLocked: false, tradingUnlocksAt: null })
                 .where(eq(coin.id, coinData.id));
         }
 

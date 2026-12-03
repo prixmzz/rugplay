@@ -31,6 +31,7 @@
 		Briefcase01Icon
 	} from '@hugeicons/core-free-icons';
 	import SendMoneyModal from '$lib/components/self/SendMoneyModal.svelte';
+	import AdminUserBalanceDialog from '$lib/components/self/AdminUserBalanceDialog.svelte';
 	import PlayerListDialog from '$lib/components/self/PlayerListDialog.svelte';
 	import { FOLLOW_LIST_LIMIT } from '$lib/data/constants';
 	import { fetchPortfolioData, fetchPortfolioSummary } from '$lib/stores/portfolio-data';
@@ -89,6 +90,7 @@
 		}
 	}
 	let sendMoneyOpen = $state(false);
+	let adminBalanceOpen = $state(false);
 	let linkCopied = $state(false);
 
 	async function loadRelationship() {
@@ -599,6 +601,18 @@
 		onSuccess={() => void fetchPortfolioSummary()}
 	/>
 {/if}
+{#if $USER_DATA?.isAdmin && profileData?.profile}
+	<AdminUserBalanceDialog
+		bind:open={adminBalanceOpen}
+		userId={profileData.profile.id}
+		username={profileData.profile.username}
+		balance={Number(profileData.stats?.baseCurrencyBalance ?? 0)}
+		onSuccess={async () => {
+			await fetchProfileData();
+			if (isOwnProfile) await fetchPortfolioSummary();
+		}}
+	/>
+{/if}
 
 <div class="container mx-auto max-w-6xl py-6 sm:px-6">
 	{#if loading}
@@ -669,6 +683,16 @@
 
 					</div>
 					<div class="flex flex-wrap items-center gap-2 self-start sm:ml-auto">
+						{#if $USER_DATA?.isAdmin}
+							<Button
+								variant="outline"
+								size="sm"
+								class="h-8"
+								onclick={() => (adminBalanceOpen = true)}
+							>
+								Manage balance
+							</Button>
+						{/if}
 						{#if $USER_DATA && !isOwnProfile}
 							<Button
 								variant={isFollowing ? 'outline' : 'default'}
