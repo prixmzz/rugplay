@@ -3,26 +3,23 @@ ARG NODE_VERSION=24
 FROM node:${NODE_VERSION}-slim AS base-node
 WORKDIR /app
 ENV NODE_ENV="production"
+
+FROM base-node AS build-main
+ARG PUBLIC_WEBSOCKET_URL
+ENV PUBLIC_WEBSOCKET_URL=${PUBLIC_WEBSOCKET_URL}
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y \
     build-essential \
     node-gyp \
     pkg-config \
     python-is-python3 \
-    curl \
-    ca-certificates \
-    unzip \
-    libc6 \
     && rm -rf /var/lib/apt/lists/*
-
-FROM base-node AS build-main
-ARG PUBLIC_WEBSOCKET_URL
-ENV PUBLIC_WEBSOCKET_URL=${PUBLIC_WEBSOCKET_URL}
 # Copy package files
 COPY website/package.json website/package-lock.json* ./
 
 # Install dependencies with platform-specific binaries
-RUN npm ci --include=dev --platform=linux --arch=x64
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --include=dev --platform=linux --arch=x64
 
 # Copy the rest of the application
 COPY website/. .
@@ -34,17 +31,17 @@ RUN mkdir -p .svelte-kit
 
 RUN npm run build
 
-FROM base-node AS build-websocket
+FROM oven/bun:1 AS build-websocket
 WORKDIR /websocket
-RUN curl -fsSL https://bun.sh/install | bash
-ENV PATH="/root/.bun/bin:${PATH}"
-COPY website/websocket/package.json website/websocket/bun.lock* ./
+COPY website/websocket/package.json website/websocket/package-lock.json ./
 COPY website/websocket/tsconfig.json ./
-RUN bun install
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+    bun install
 COPY website/websocket/src ./src/
 RUN bun build src/main.ts --outdir dist --target bun
 
 FROM base-node AS production-main
+ARG APP_PORT=3000
 COPY --from=build-main --chown=node:node /app/build ./build
 COPY --from=build-main --chown=node:node /app/node_modules ./node_modules
 COPY --from=build-main --chown=node:node /app/package.json ./package.json
@@ -52,7 +49,7 @@ COPY --from=build-main --chown=node:node /app/drizzle ./drizzle
 COPY --from=build-main --chown=node:node /app/drizzle.config.ts ./drizzle.config.ts
 COPY --from=build-main --chown=node:node /app/src/lib/server/db/schema.ts ./src/lib/server/db/schema.ts
 USER node
-EXPOSE 3000
+EXPOSE ${APP_PORT}
 CMD ["sh", "-c", "npm run db:migrate && node build"]
 
 FROM oven/bun:1 AS production-websocket

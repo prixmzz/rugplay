@@ -120,19 +120,18 @@ The host's `cloudflared` process can reach the published loopback ports; no inbo
 Use the dedicated [`docker-compose.coolify.yml`](docker-compose.coolify.yml) file. It leaves HTTP routing to Coolify's proxy, so it does not bind ports 80/443 or require Caddy.
 
 1. In Coolify, create a Docker Compose application from this Git repository. Set the base directory to `/` and the Compose file to `docker-compose.coolify.yml`. Enable automatic deployments for your branch.
-2. Add the environment variables declared in the Compose file in Coolify's **Environment Variables** page. Coolify detects the required variables from the Compose file. Use the values from `website/.env.example`, and:
-   - Generate a strong alphanumeric `POSTGRES_PASSWORD` (for example, `openssl rand -hex 24`) and use the same value in `DATABASE_URL`, with `postgres` as its hostname (for example, `postgresql://rugplay_user:<password>@postgres:5432/rugplay`).
-   - Set `REDIS_URL=redis://redis:6379` or leave it at its default.
+2. Provide PostgreSQL and Redis externally; this Compose file does not create either service. Add the environment variables declared in the Compose file in Coolify's **Environment Variables** page. Set `DATABASE_URL` and `REDIS_URL` to the connection URLs for your external services, reachable from the app containers. Use the other application credentials from `website/.env.example`.
+   - Set `PORT` to the app's internal listening port (defaults to `3000`); the app listens on that port and the Compose service exposes it to Coolify's proxy.
    - Mark credentials and secrets as secret variables in Coolify. `OPENROUTER_API_KEY` is optional.
 3. Configure the Discord callback URL as `https://your-domain.com/api/auth/callback/discord`.
-4. In **Domains**, route `https://your-domain.com:3000` to service `app` and `https://ws.your-domain.com:8080` to service `websocket`. In the environment variables, set `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com`.
+4. In **Domains**, route `https://your-domain.com` to service `app`, setting its internal port to the value of `PORT` (or `3000`), and `https://ws.your-domain.com` to service `websocket` on port `8080`. In the environment variables, set `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com`.
 5. Deploy once in Coolify. After that, push changes to the connected branch to trigger automatic deployments. The one-command redeploy is:
 
    ```bash
    git push origin main
    ```
 
-Change `main` if Coolify is configured to deploy a different branch. PostgreSQL and Redis data are stored in Compose volumes and survive redeployments.
+Change `main` if Coolify is configured to deploy a different branch. PostgreSQL and Redis data remain managed by your external services.
 
 ### Granting Admin Access
 

@@ -1,54 +1,23 @@
 services:
-  postgres:
-    image: pgvector/pgvector:pg16
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in Coolify}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in Coolify}
-      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in Coolify}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    healthcheck:
-      test:
-        ["CMD-SHELL", 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
-      interval: 5s
-      timeout: 5s
-      retries: 12
-    restart: unless-stopped
-
-  redis:
-    image: redis:8-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-    restart: unless-stopped
-
   app:
     build:
       context: .
       target: production-main
       dockerfile: Dockerfile
       args:
+        APP_PORT: ${PORT:-3000}
         PUBLIC_WEBSOCKET_URL: ${PUBLIC_WEBSOCKET_URL:?Set PUBLIC_WEBSOCKET_URL in Coolify}
     expose:
-      - "3000"
+      - "${PORT:-3000}"
     depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
       websocket:
         condition: service_started
     environment:
       HOST: 0.0.0.0
-      PORT: 3000
+      PORT: ${PORT:-3000}
       ORIGIN: ${PUBLIC_BETTER_AUTH_URL:?Set PUBLIC_BETTER_AUTH_URL in Coolify}
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in Coolify}
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in Coolify}
       DISABLE_REDIS: ${DISABLE_REDIS:-false}
       PUBLIC_BETTER_AUTH_URL: ${PUBLIC_BETTER_AUTH_URL:?Set PUBLIC_BETTER_AUTH_URL in Coolify}
       PUBLIC_WEBSOCKET_URL: ${PUBLIC_WEBSOCKET_URL:?Set PUBLIC_WEBSOCKET_URL in Coolify}
@@ -70,13 +39,6 @@ services:
       dockerfile: Dockerfile
     expose:
       - "8080"
-    depends_on:
-      redis:
-        condition: service_healthy
     environment:
-      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL in Coolify}
     restart: unless-stopped
-
-volumes:
-  postgres_data:
-  redis_data:
