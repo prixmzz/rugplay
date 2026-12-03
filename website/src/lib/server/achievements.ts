@@ -10,7 +10,7 @@ import {
 	seasonParticipant,
 	seasonTrophy
 } from './db/schema';
-import { eq, and, sql, count, gte, gt, ne } from 'drizzle-orm';
+import { eq, and, sql, count, gte, gt } from 'drizzle-orm';
 import { ACHIEVEMENTS_MAP, ACHIEVEMENTS } from '$lib/data/achievements';
 import type { AchievementDef } from '$lib/data/achievements';
 import { createNotification } from './notification';
@@ -115,19 +115,16 @@ async function checkAchievement(
 		case 'first_sell':
 			return ctx.tradeType === 'SELL';
 
+		case 'trades_10':
 		case 'trades_50':
+		case 'trades_250':
 		case 'trades_500':
 		case 'trades_5000': {
-			const thresholds: Record<string, number> = {
-				trades_50: 50,
-				trades_500: 500,
-				trades_5000: 5000
-			};
 			const [result] = await db
 				.select({ cnt: count() })
 				.from(transaction)
 				.where(and(eq(transaction.userId, userId), sql`${transaction.type} IN ('BUY', 'SELL')`));
-			return Number(result.cnt) >= thresholds[achievementId];
+			return Number(result.cnt) >= (ACHIEVEMENTS_MAP[achievementId].targetValue ?? Infinity);
 		}
 
 		case 'dip_buyer':
@@ -136,9 +133,10 @@ async function checkAchievement(
 		case 'whale_trade':
 			return (ctx.tradeAmount ?? 0) >= 100000;
 
+		case 'hold_5_coins':
 		case 'hold_10_coins':
 		case 'hold_25_coins': {
-			const threshold = achievementId === 'hold_10_coins' ? 10 : 25;
+			const threshold = ACHIEVEMENTS_MAP[achievementId].targetValue ?? Infinity;
 			const [result] = await db
 				.select({ cnt: count() })
 				.from(userPortfolio)
@@ -317,6 +315,10 @@ async function checkAchievement(
 		case 'mines_21':
 			return ctx.arcadeWon === true && (ctx.minesTilesRevealed ?? 0) >= 22 && (ctx.minesCount ?? 0) === 3;
 
+		case 'arcade_25': {
+			const [stat] = await db.select({ games: user.totalArcadeGamesPlayed }).from(user).where(eq(user.id, userId));
+			return (stat?.games ?? 0) >= 25;
+		}
 		case 'arcade_100': {
 			const [userData] = await db
 				.select({ total: user.totalArcadeGamesPlayed })
@@ -487,13 +489,21 @@ async function checkAchievement(
 			return Number(result.cnt) >= 10;
 		}
 
-		case 'open_50_crates': {
+		case 'own_5_styles':
+		case 'own_12_styles': {
+			const [result] = await db.select({ cnt: count() }).from(userInventory).where(and(eq(userInventory.userId, userId), sql`${userInventory.itemType} in ('profiletitle', 'avatarframe')`));
+			return result.cnt >= (ACHIEVEMENTS_MAP[achievementId].targetValue ?? Infinity);
+		}
+		case 'open_5_crates':
+		case 'open_15_crates':
+		case 'open_50_crates':
+		case 'open_100_crates': {
 			const [userData] = await db
 				.select({ crates: user.cratesOpened })
 				.from(user)
 				.where(eq(user.id, userId))
 				.limit(1);
-			return (userData?.crates ?? 0) >= 50;
+			return (userData?.crates ?? 0) >= (ACHIEVEMENTS_MAP[achievementId].targetValue ?? Infinity);
 		}
 
 		// SPECIAL
@@ -691,6 +701,7 @@ export async function getAchievementProgress(userId: number): Promise<Record<str
 
 		if (userData) {
 			progress['arcade_100'] = userData.totalArcadeGamesPlayed ?? 0;
+			progress['arcade_25'] = userData.totalArcadeGamesPlayed ?? 0;
 			progress['arcade_wager_100k'] = Number(userData.totalArcadeWagered ?? 0);
 			progress['arcade_losses_50k'] = Number(userData.arcadeLosses ?? 0);
 			progress['arcade_wins_500k'] = Number(userData.arcadeWins ?? 0);
@@ -705,6 +716,7 @@ export async function getAchievementProgress(userId: number): Promise<Record<str
 			progress['prestige_3'] = userData.prestigeLevel ?? 0;
 			progress['prestige_5'] = userData.prestigeLevel ?? 0;
 			progress['open_50_crates'] = userData.cratesOpened ?? 0;
+			progress['open_5_crates'] = progress['open_15_crates'] = progress['open_100_crates'] = userData.cratesOpened ?? 0;
 		}
 
 		const [tradeCount] = await db
@@ -713,6 +725,7 @@ export async function getAchievementProgress(userId: number): Promise<Record<str
 			.where(and(eq(transaction.userId, userId), sql`${transaction.type} IN ('BUY', 'SELL')`));
 		const trades = Number(tradeCount?.cnt ?? 0);
 		progress['trades_50'] = trades;
+		progress['trades_10'] = progress['trades_250'] = trades;
 		progress['trades_500'] = trades;
 		progress['trades_5000'] = trades;
 
@@ -730,6 +743,7 @@ export async function getAchievementProgress(userId: number): Promise<Record<str
 			.where(and(eq(userPortfolio.userId, userId), gt(userPortfolio.quantity, '0')));
 		const holdings = Number(holdingsCount?.cnt ?? 0);
 		progress['hold_10_coins'] = holdings;
+		progress['hold_5_coins'] = holdings;
 		progress['hold_25_coins'] = holdings;
 
 		const [coinCount] = await db
@@ -772,6 +786,8 @@ export async function getAchievementProgress(userId: number): Promise<Record<str
 			.from(userInventory)
 			.where(and(eq(userInventory.userId, userId), eq(userInventory.itemType, 'namecolor')));
 		progress['own_10_colors'] = Number(colorCount?.cnt ?? 0);
+		const [styleCount] = await db.select({ cnt: count() }).from(userInventory).where(and(eq(userInventory.userId, userId), sql`${userInventory.itemType} in ('profiletitle', 'avatarframe')`));
+		progress['own_5_styles'] = progress['own_12_styles'] = styleCount.cnt;
 
 		const [seasonsEntered] = await db
 			.select({ cnt: count() })

@@ -104,9 +104,9 @@ export const POST: RequestHandler = async ({ params, request }) => {
 
         const [trade] = await tx.insert(transaction).values({
             userId, coinId: market.id, type, quantity: coinAmount,
-            pricePerCoin: executionPrice, totalBaseCurrencyAmount: cashAmount
+            pricePerCoin: executionPrice, totalBaseCurrencyAmount: cashAmount, timestamp: now
         }).returning({ id: transaction.id, timestamp: transaction.timestamp });
-        await tx.insert(priceHistory).values({ coinId: market.id, price: currentPrice });
+        await tx.insert(priceHistory).values({ coinId: market.id, price: currentPrice, timestamp: now });
 
         const metrics = await calculate24hMetrics(market.id, quote.newPrice, tx);
         const marketCap = Math.min(Number(market.circulatingSupply) * quote.newPrice, 1e38);

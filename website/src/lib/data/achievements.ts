@@ -55,6 +55,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 	// TRADING (12)
 	{ id: 'first_buy', name: "Baby's First Buy", description: 'Buy any coin for the first time', icon: 'green_coin.png', difficulty: 'easy', cashReward: 1000, gemReward: 5, category: 'trading' },
 	{ id: 'first_sell', name: 'Paper Hands', description: 'Sell a coin for the first time', icon: 'red_cash.png', difficulty: 'easy', cashReward: 1000, gemReward: 5, category: 'trading' },
+	{ id: 'trades_10', name: 'Getting the Hang of It', description: 'Complete 10 trades', icon: 'bronze_medal.png', difficulty: 'easy', cashReward: 2000, gemReward: 10, category: 'trading', targetValue: 10 },
+	{ id: 'trades_250', name: 'Ticker Reader', description: 'Complete 250 trades', icon: 'silver_medal.png', difficulty: 'medium', cashReward: 10000, gemReward: 35, category: 'trading', targetValue: 250 },
+	{ id: 'hold_5_coins', name: 'Spread the Risk', description: 'Hold 5 different coins at the same time', icon: 'shield.png', difficulty: 'easy', cashReward: 2250, gemReward: 12, category: 'trading', targetValue: 5 },
 	{ id: 'trades_50', name: 'Market Regular', description: 'Complete 50 trades', icon: 'bronze_medal.png', difficulty: 'medium', cashReward: 5000, gemReward: 15, category: 'trading', targetValue: 50 },
 	{ id: 'trades_500', name: 'Trading Machine', description: 'Complete 500 trades', icon: 'silver_medal.png', difficulty: 'hard', cashReward: 15000, gemReward: 50, category: 'trading', targetValue: 500 },
 	{ id: 'trades_5000', name: 'Wolf of Wall Street', description: 'Complete 5,000 trades', icon: 'golden_medal.png', difficulty: 'legendary', cashReward: 50000, gemReward: 150, category: 'trading', targetValue: 5000 },
@@ -88,6 +91,7 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 	{ id: 'mines_24', name: 'Minesweeper God', description: 'Win with 24 mines enabled', icon: 'skull.png', difficulty: 'hard', cashReward: 15000, gemReward: 50, category: 'arcade' },
 	{ id: 'mines_21', name: 'Cloud 9', description: 'Reveal all 22 safe tiles with 3 mines and cash out', icon: 'cloud.png', difficulty: 'legendary', cashReward: 50000, gemReward: 150, category: 'arcade' },
 	{ id: 'arcade_100', name: 'Degen', description: 'Play 100 arcade games', icon: 'target.png', difficulty: 'medium', cashReward: 5000, gemReward: 25, category: 'arcade', targetValue: 100 },
+	{ id: 'arcade_25', name: 'Arcade Habit', description: 'Play 25 arcade games', icon: 'dice.png', difficulty: 'easy', cashReward: 2000, gemReward: 10, category: 'arcade', targetValue: 25 },
 	{ id: 'arcade_wager_100k', name: 'High Roller', description: 'Wager $100,000+ total across arcade games', icon: 'purple_diamond.png', difficulty: 'hard', cashReward: 15000, gemReward: 50, category: 'arcade', targetValue: 100000 },
 	{ id: 'arcade_losses_50k', name: 'House Always Wins', description: 'Lose $50,000+ total in the arcade', icon: 'red_diamond.png', difficulty: 'medium', cashReward: 5000, gemReward: 25, category: 'arcade', targetValue: 50000 },
 	{ id: 'win_streak_5', name: 'Lucky Streak', description: 'Win 5 arcade games in a row', icon: 'torch_yellow.png', difficulty: 'hard', cashReward: 15000, gemReward: 75, category: 'arcade', targetValue: 5 },
@@ -120,6 +124,11 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 	// SHOP & COSMETICS (2)
 	{ id: 'own_10_colors', name: 'Collector', description: 'Own 10 different name colors', icon: 'lock.png', difficulty: 'hard', cashReward: 10000, gemReward: 50, category: 'shop', targetValue: 10 },
 	{ id: 'open_50_crates', name: 'Crate Addict', description: 'Open 50 crates', icon: 'box.png', difficulty: 'hard', cashReward: 15000, gemReward: 75, category: 'shop', targetValue: 50 },
+	{ id: 'open_5_crates', name: 'Unboxing Rookie', description: 'Open 5 crates', icon: 'box.png', difficulty: 'easy', cashReward: 1500, gemReward: 10, category: 'shop', targetValue: 5 },
+	{ id: 'open_15_crates', name: 'Crate Curator', description: 'Open 15 crates', icon: 'box.png', difficulty: 'medium', cashReward: 4000, gemReward: 25, category: 'shop', targetValue: 15 },
+	{ id: 'open_100_crates', name: 'Vault of Surprises', description: 'Open 100 crates', icon: 'chest.png', difficulty: 'legendary', cashReward: 35000, gemReward: 150, category: 'shop', targetValue: 100 },
+	{ id: 'own_5_styles', name: 'Wardrobe Starter', description: 'Own 5 profile titles or avatar frames', icon: 'blue_crystal.png', difficulty: 'medium', cashReward: 5000, gemReward: 25, category: 'shop', targetValue: 5 },
+	{ id: 'own_12_styles', name: 'Style Collector', description: 'Own 12 profile titles or avatar frames', icon: 'purple_diamond.png', difficulty: 'hard', cashReward: 16000, gemReward: 75, category: 'shop', targetValue: 12 },
 
 	//SPECIAL (2)
 	{ id: 'all_in', name: 'All In', description: 'Spend 95%+ of your balance in a single trade', icon: 'clock.png', difficulty: 'medium', cashReward: 5000, gemReward: 25, category: 'special' },

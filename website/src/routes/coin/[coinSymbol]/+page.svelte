@@ -1,6 +1,5 @@
 <script lang="ts">
 	import * as Card from '$lib/components/ui/card';
-	import * as Select from '$lib/components/ui/select';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as Avatar from '$lib/components/ui/avatar';
@@ -20,43 +19,43 @@
 		Analytics01Icon,
 		StarIcon
 	} from '@hugeicons/core-free-icons';
-	import { mode } from 'mode-watcher';
 	import { browser } from '$app/environment';
 	import { haptic } from '$lib/stores/haptics';
 	import Kbd from '$lib/components/self/Kbd.svelte';
-	import {
-		createChart,
-		ColorType,
-		type IChartApi,
-		CandlestickSeries,
-		HistogramSeries
-	} from 'lightweight-charts';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import CoinIcon from '$lib/components/self/CoinIcon.svelte';
+	import CoinChart from '$lib/components/self/CoinChart.svelte';
 	import { USER_DATA } from '$lib/stores/user-data';
 	import { fetchPortfolioSummary } from '$lib/stores/portfolio-data';
-	import { getPublicUrl, getTimeframeInSeconds, timeToLocal } from '$lib/utils.js';
+	import { getPublicUrl } from '$lib/utils.js';
+	import { coalescedRefresh } from '$lib/utils/coalesced-refresh';
+	import { SWAP_FEE_RATE } from '$lib/data/constants';
+	import type { ChartTimeframe, CoinCandle, CoinVolume } from '$lib/data/coin-chart';
+	import { Calendar, Coins, Info, Layers3 } from 'lucide-svelte';
 	import { parseTradeAmount, quoteSwap, tradeAmountNumber } from '$lib/utils/swap';
-	import { websocketController, type PriceUpdate, isConnectedStore } from '$lib/stores/websocket';
+	import { websocketController, observeRealtime, type PriceUpdate, isConnectedStore } from '$lib/stores/websocket';
 	import SEO from '$lib/components/self/SEO.svelte';
 	import SignInConfirmDialog from '$lib/components/self/SignInConfirmDialog.svelte';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 
 	const { data } = $props();
+	const initialData = untrack(() => data);
 	let coinSymbol = $derived(data.coinSymbol);
-	let coin = $state(data.coin);
+	let coin = $state(initialData.coin);
 	let chartLoading = $state(false);
 	let holdersRefreshKey = $state(0);
-	let chartData = $state(data.chartData);
-	let volumeData = $state(data.volumeData);
-	let oldestTimestamp = $state<number | null>(data.oldestTimestamp ?? null);
+	let chartData = $state(initialData.chartData);
+	let volumeData = $state(initialData.volumeData);
+	let oldestTimestamp = $state<number | null>(initialData.oldestTimestamp ?? null);
 	let isLoadingHistory = $state(false);
 	let noMoreHistory = $state(false);
 	let userHoldingExact = $state<string | number>(0);
 	let userHolding = $derived(Number(userHoldingExact));
 	let userCostBasis = $state(0);
-	let chartRevision = $state(0);
+	let chartVersion = 0;
+	let historyVersion = 0;
+	let refreshCoin: (() => void) | undefined;
 	let tradeOpen = $state(false);
 	let adminManageOpen = $state(false);
 	let tradeType = $state<'BUY' | 'SELL'>('BUY');
@@ -65,8 +64,7 @@
 		tradeType = side;
 		tradeOpen = true;
 	}
-	let selectedTimeframe = $state(data.timeframe || '1m');
-	let lastPriceUpdateTime = 0;
+	let selectedTimeframe = $state(initialData.timeframe);
 	let shouldSignIn = $state(false);
 
 	let watched = $state(false);
@@ -74,38 +72,34 @@
 
 	let holdingController: AbortController | null = null;
 	let countdown = $state<number | null>(null);
-	let countdownInterval = $state<NodeJS.Timeout | null>(null);
-
-	const timeframeOptions = [
-		{ value: '1m', label: '1 minute' },
-		{ value: '5m', label: '5 minutes' },
-		{ value: '15m', label: '15 minutes' },
-		{ value: '1h', label: '1 hour' },
-		{ value: '4h', label: '4 hours' },
-		{ value: '1d', label: '1 day' }
-	];
+	let unlockAt = $derived(coin?.isLocked ? coin.tradingUnlocksAt : null);
 
 	$effect(() => {
+		chartVersion++;
+		historyVersion++;
 		coin = data.coin;
 		chartData = data.chartData;
 		volumeData = data.volumeData;
 		oldestTimestamp = data.oldestTimestamp ?? null;
 		noMoreHistory = false;
-		selectedTimeframe = data.timeframe || '1m';
-		chartRevision = untrack(() => chartRevision + 1);
-		untrack(() => {
-			if (chart && candlestickSeries && volumeSeries && chartData.length > 0) {
-				candlestickSeries.setData(processCandles(chartData));
-				volumeSeries.setData(generateVolumeData(chartData, volumeData));
-			}
-		});
+		isLoadingHistory = false;
+		chartLoading = false;
+		selectedTimeframe = data.timeframe;
 	});
 
 	$effect(() => {
 		const symbol = coinSymbol.toUpperCase();
+		const controller = new AbortController();
+		const task = coalescedRefresh(() => loadCoinData({ quiet: true, signal: controller.signal }), 1000);
+		refreshCoin = task.request;
 		websocketController.setCoin(symbol);
 		websocketController.subscribeToPriceUpdates(symbol, handlePriceUpdate);
-		return () => websocketController.unsubscribeFromPriceUpdates(symbol);
+		return () => {
+			websocketController.unsubscribeFromPriceUpdates(symbol);
+			websocketController.setCoin('@global');
+			controller.abort();
+			task.stop();
+		};
 	});
 
 	$effect(() => {
@@ -166,76 +160,68 @@
 	}
 
 	$effect(() => {
-		if (coin?.isLocked && coin?.tradingUnlocksAt) {
-			const unlockTime = new Date(coin.tradingUnlocksAt).getTime();
-			
-			const updateCountdown = () => {
-				const now = Date.now();
-				const remaining = Math.max(0, Math.ceil((unlockTime - now) / 1000));
-				countdown = remaining;
-				
-				if (remaining === 0 && countdownInterval) {
-					clearInterval(countdownInterval);
-					countdownInterval = null;
-					if (coin) {
-						coin = { ...coin, isLocked: false, tradingUnlocksAt: null };
-					}
-				}
-			};
-			
-			updateCountdown();
-			countdownInterval = setInterval(updateCountdown, 1000);
-		} else {
+		if (!unlockAt) {
 			countdown = null;
-			if (countdownInterval) {
-				clearInterval(countdownInterval);
-				countdownInterval = null;
-			}
+			return;
 		}
-		
-		return () => {
-			if (countdownInterval) {
-				clearInterval(countdownInterval);
-			}
+		const unlockTime = new Date(unlockAt).getTime();
+		const updateCountdown = () => {
+			const remaining = Math.max(0, Math.ceil((unlockTime - Date.now()) / 1000));
+			countdown = remaining;
+			if (!remaining) clearInterval(interval);
 		};
+		const interval = setInterval(updateCountdown, 1000);
+		updateCountdown();
+		return () => clearInterval(interval);
 	});
 
-	function formatCompactChartPrice(price: number): string {
-		const abs = Math.abs(price);
-		if (abs >= 1000) return formatPrice(price);
-		if (abs >= 1) return price.toFixed(2);
-		if (abs === 0) return '0';
-		return Number(price.toPrecision(4)).toString();
-	}
-
-	async function loadCoinData({ recreateChart = false } = {}) {
+	async function loadCoinData({ timeframe, quiet = false, signal }: {
+		timeframe?: ChartTimeframe;
+		quiet?: boolean;
+		signal?: AbortSignal;
+	} = {}) {
+		if (quiet && chartLoading) return false;
 		const symbol = coinSymbol;
+		const version = ++chartVersion;
+		const params = new URLSearchParams({ timeframe: timeframe ?? selectedTimeframe });
+		const last = chartData.at(-1)?.time;
+		if (!timeframe && last) params.set('from', String(last));
+		const timeout = AbortSignal.timeout(8000);
 		try {
-			const response = await fetch(`/api/coin/${coinSymbol}?timeframe=${selectedTimeframe}`);
-
-			if (!response.ok) {
-				toast.error(response.status === 404 ? 'Coin not found' : 'Failed to load coin data');
-				return;
-			}
-
+			const response = await fetch(`/api/coin/${encodeURIComponent(symbol)}?${params}`, {
+				cache: 'no-store', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+			});
+			if (!response.ok) throw new Error(response.status === 404 ? 'Coin not found' : 'Failed to load coin data');
 			const result = await response.json();
-			if (symbol !== coinSymbol) return;
-			coin = result.coin;
-			chartData = result.candlestickData || [];
-			volumeData = result.volumeData || [];
-			oldestTimestamp = result.oldestTimestamp ?? null;
-			noMoreHistory = false;
-			if (!recreateChart && chart && candlestickSeries && volumeSeries) {
-				candlestickSeries.setData(processCandles(chartData));
-				volumeSeries.setData(generateVolumeData(chartData, volumeData));
-			} else {
-				chartRevision += 1;
+			if (symbol !== coinSymbol || version !== chartVersion || signal?.aborted) return false;
+			if (!coin?.updatedAt || !result.coin.updatedAt || result.coin.updatedAt >= coin.updatedAt) coin = result.coin;
+			const candles: CoinCandle[] = result.candlestickData;
+			const volume: CoinVolume[] = result.volumeData;
+			if (timeframe) {
+				historyVersion++;
+				selectedTimeframe = timeframe;
+				isLoadingHistory = false;
+				noMoreHistory = false;
+				chartData = candles;
+				volumeData = volume;
+			} else if (candles.length) {
+				const start = candles[0].time;
+				chartData = [...chartData.filter(point => point.time < start), ...candles];
+				volumeData = [...volumeData.filter(point => point.time < start), ...volume];
 			}
-		} catch (e) {
-			console.error('Failed to fetch coin data:', e);
-			toast.error('Failed to load coin data');
+			oldestTimestamp = chartData[0]?.time ?? null;
+			return true;
+		} catch (error) {
+			if (!quiet && symbol === coinSymbol) toast.error((error as Error).message);
+			return false;
 		}
 	}
+
+	onMount(() => {
+		const refreshMarket = observeRealtime(() => refreshCoin?.());
+		const refreshAccount = observeRealtime(loadUserHolding, { account: true });
+		return () => { refreshMarket(); refreshAccount(); };
+	});
 
 	async function loadUserHolding() {
 		holdingController?.abort();
@@ -250,7 +236,7 @@
 
 		try {
 			const response = await fetch(`/api/portfolio/holding/${encodeURIComponent(symbol)}`, {
-				signal: controller.signal
+				signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)])
 			});
 			if (response.ok) {
 				const result = await response.json();
@@ -265,16 +251,14 @@
 	}
 	async function handleTradeSuccess() {
 		holdersRefreshKey += 1;
-		await Promise.all([loadCoinData(), loadUserHolding(), fetchPortfolioSummary()]);
+		refreshCoin?.();
+		await Promise.all([loadUserHolding(), fetchPortfolioSummary()]);
 	}
 	function handlePriceUpdate(priceUpdate: PriceUpdate) {
 		if (coin && priceUpdate.coinSymbol === coinSymbol.toUpperCase()) {
 			if (coin.deletedAt && !priceUpdate.deletedAt) return;
-			const firstSwap = coin.poolQuoteOnly && priceUpdate.poolQuoteOnly === false;
+			if (!priceUpdate.deletedAt && coin.updatedAt && priceUpdate.updatedAt && priceUpdate.updatedAt < coin.updatedAt) return;
 			const justDeleted = priceUpdate.deletedAt && !coin.deletedAt;
-			if (priceUpdate.heldSupply !== undefined && coin.heldSupply !== priceUpdate.heldSupply) {
-				holdersRefreshKey += 1;
-			}
 
 			coin = {
 				...coin,
@@ -297,281 +281,51 @@
 			};
 			if (justDeleted) {
 				void Promise.all([loadUserHolding(), fetchPortfolioSummary()]);
-				return;
 			}
-
-			if (firstSwap) {
-				void loadCoinData({ recreateChart: true });
-				return;
-			}
-
-			// Keep trade quotes current even when chart redraws are throttled.
-			const now = Date.now();
-			if (now - lastPriceUpdateTime >= 1000) {
-				lastPriceUpdateTime = now;
-				updateChartRealtime(priceUpdate.currentPrice);
-			}
+			if (document.visibilityState === 'visible') refreshCoin?.();
 		}
 	}
 
-	function updateChartRealtime(newPrice: number) {
-		if (!candlestickSeries || !chart || chartData.length === 0) return;
-
-		const timeframeSeconds = getTimeframeInSeconds(selectedTimeframe);
-		const currentTime = Math.floor(Date.now() / 1000);
-
-		const currentCandleTime = Math.floor(currentTime / timeframeSeconds) * timeframeSeconds;
-		const localCandleTime = timeToLocal(currentCandleTime);
-
-		const lastCandle = chartData[chartData.length - 1];
-
-		if (lastCandle && lastCandle.time === localCandleTime) {
-			const updatedCandle = {
-				time: localCandleTime,
-				open: lastCandle.open,
-				high: Math.max(lastCandle.high, newPrice),
-				low: Math.min(lastCandle.low, newPrice),
-				close: newPrice
-			};
-
-			candlestickSeries.update(updatedCandle);
-			chartData[chartData.length - 1] = updatedCandle;
-		} else if (localCandleTime > (lastCandle?.time || 0)) {
-			const newCandle = {
-				time: localCandleTime,
-				open: newPrice,
-				high: newPrice,
-				low: newPrice,
-				close: newPrice
-			};
-
-			candlestickSeries.update(newCandle);
-			chartData.push(newCandle);
-		}
-	}
-
-	async function handleTimeframeChange(timeframe: string) {
-		selectedTimeframe = timeframe;
-		document.cookie = `chart_timeframe=${timeframe}; path=/; max-age=31536000; samesite=lax`;
+	async function handleTimeframeChange(timeframe: ChartTimeframe) {
+		if (chartLoading || timeframe === selectedTimeframe) return;
+		const symbol = coinSymbol;
 		chartLoading = true;
 		try {
-			await loadCoinData({ recreateChart: true });
+			if (await loadCoinData({ timeframe })) {
+				document.cookie = `chart_timeframe=${timeframe}; path=/; max-age=31536000; samesite=lax`;
+			}
 		} finally {
-			chartLoading = false;
+			if (symbol === coinSymbol) {
+				chartLoading = false;
+				refreshCoin?.();
+			}
 		}
 	}
 
 	async function loadOlderChartData() {
-		if (isLoadingHistory || noMoreHistory || !oldestTimestamp || !candlestickSeries || !chart) return;
-
+		const before = oldestTimestamp;
+		if (isLoadingHistory || noMoreHistory || !before || chartLoading) return;
+		const version = historyVersion;
+		const url = `/api/coin/${encodeURIComponent(coinSymbol)}/chart-history?timeframe=${selectedTimeframe}&before=${before}`;
 		isLoadingHistory = true;
 		try {
-			const response = await fetch(
-				`/api/coin/${coinSymbol}/chart-history?timeframe=${selectedTimeframe}&before=${oldestTimestamp}`
-			);
-
-			if (!response.ok) return;
-
+			const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
+			if (!response.ok) throw new Error('Failed to load older price history');
 			const result = await response.json();
-
-			if (result.noMoreData || result.candlestickData.length === 0) {
-				noMoreHistory = true;
-				return;
-			}
-
-			const newCandlestick: any[] = result.candlestickData;
-			const newVolume: any[] = result.volumeData;
-
-			// Filter out any duplicates based on time
-			const existingTimes = new Set(chartData.map((c: any) => c.time));
-			const uniqueNewCandles = newCandlestick.filter((c) => !existingTimes.has(c.time));
-
-			if (uniqueNewCandles.length === 0) {
-				noMoreHistory = true;
-				return;
-			}
-
-			const existingVolumeTimes = new Set(volumeData.map((v: any) => v.time));
-			const uniqueNewVolume = newVolume.filter((v) => !existingVolumeTimes.has(v.time));
-
-			// Save current scroll position before modifying data
-			const currentRange = chart.timeScale().getVisibleLogicalRange();
-			const addedCount = uniqueNewCandles.length;
-
-			// Prepend older data
-			chartData = [...uniqueNewCandles, ...chartData];
-			volumeData = [...uniqueNewVolume, ...volumeData];
-			oldestTimestamp = result.oldestTimestamp ?? oldestTimestamp;
-
-			candlestickSeries.setData(processCandles(chartData));
-			volumeSeries.setData(generateVolumeData(chartData, volumeData));
-
-			// Restore scroll position, shifted by the number of prepended candles
-			if (currentRange) {
-				chart.timeScale().setVisibleLogicalRange({
-					from: currentRange.from + addedCount,
-					to: currentRange.to + addedCount
-				});
-			}
-		} catch (e) {
-			console.error('Failed to load older chart data:', e);
+			if (version !== historyVersion) return;
+			const candles: CoinCandle[] = result.candlestickData;
+			const volume: CoinVolume[] = result.volumeData;
+			noMoreHistory = candles.length === 0;
+			if (noMoreHistory) return;
+			chartData = [...candles, ...chartData];
+			volumeData = [...volume, ...volumeData];
+			oldestTimestamp = candles[0].time;
+		} catch (error) {
+			if (version === historyVersion) toast.error((error as Error).message);
 		} finally {
-			isLoadingHistory = false;
+			if (version === historyVersion) isLoadingHistory = false;
 		}
 	}
-
-	let currentTimeframeLabel = $derived(
-		timeframeOptions.find((option) => option.value === selectedTimeframe)?.label || '1 minute'
-	);
-
-	let chartContainer = $state<HTMLDivElement>();
-	let chart: IChartApi | null = null;
-	let candlestickSeries: any = null;
-	let volumeSeries: any = null;
-	let hasChartData = $derived(chartData.length > 0 && !coin?.poolQuoteOnly);
-
-	function chartColors(isDark: boolean) {
-		return isDark
-			? { grid: '#2B2B43', border: '#71649C', text: '#666666' }
-			: { grid: '#e9e9ee', border: '#d4d4dc', text: '#666666' };
-	}
-
-	$effect(() => {
-		const colors = chartColors(mode.current !== 'light');
-		chartRevision;
-		if (!chart) return;
-		chart.applyOptions({
-			layout: { textColor: colors.text, panes: { separatorColor: colors.grid } },
-			grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } }
-		});
-		candlestickSeries?.priceScale().applyOptions({ borderColor: colors.border });
-		volumeSeries?.priceScale().applyOptions({ borderColor: colors.border });
-		chart.timeScale().applyOptions({ borderColor: colors.border });
-	});
-
-	function processCandles(candles: typeof chartData) {
-		return candles.map((candle: { open: number; close: number; high: number; low: number }) => {
-			if (candle.open !== candle.close) return candle;
-			const variation = candle.open * 0.001;
-			return {
-				...candle,
-				high: Math.max(candle.high, candle.open + variation),
-				low: Math.min(candle.low, candle.open - variation)
-			};
-		});
-	}
-
-	$effect(() => {
-		const container = chartContainer;
-		const hasData = hasChartData;
-		const symbol = coinSymbol;
-		chartRevision;
-
-		if (chart && hasData) {
-			chart.remove();
-			chart = null;
-		}
-
-		if (container && hasData && symbol) {
-			const initialChartData = untrack(() => chartData);
-			const initialVolumeData = untrack(() => volumeData);
-			const colors = untrack(() => chartColors(mode.current !== 'light'));
-			chart = createChart(container, {
-				layout: {
-					textColor: colors.text,
-					background: { type: ColorType.Solid, color: 'transparent' },
-					attributionLogo: false,
-					panes: {
-						separatorColor: colors.grid,
-						separatorHoverColor: 'rgba(107, 114, 142, 0.3)',
-						enableResize: true
-					}
-				},
-				grid: {
-					vertLines: { color: colors.grid },
-					horzLines: { color: colors.grid }
-				},
-				rightPriceScale: {
-					borderVisible: false,
-					scaleMargins: { top: 0.1, bottom: 0.1 },
-					alignLabels: true,
-					entireTextOnly: false
-				},
-				timeScale: {
-					borderVisible: false,
-					timeVisible: true,
-					barSpacing: 20,
-					rightOffset: 5,
-					minBarSpacing: 8
-				},
-				// Let vertical swipes over the chart scroll the page on touch screens
-				handleScroll: { vertTouchDrag: false },
-				crosshair: {
-					mode: 1,
-					vertLine: { color: '#758696', width: 1, style: 2, visible: true, labelVisible: true },
-					horzLine: { color: '#758696', width: 1, style: 2, visible: true, labelVisible: true }
-				}
-			});
-			candlestickSeries = chart.addSeries(CandlestickSeries, {
-				upColor: '#26a69a',
-				downColor: '#ef5350',
-				borderVisible: true,
-				borderUpColor: '#26a69a',
-				borderDownColor: '#ef5350',
-				wickUpColor: '#26a69a',
-				wickDownColor: '#ef5350',
-				priceFormat: window.matchMedia('(max-width: 639px)').matches
-					? { type: 'custom', minMove: 0.00000001, formatter: formatCompactChartPrice }
-					: { type: 'price', precision: 8, minMove: 0.00000001 }
-			});
-
-			volumeSeries = chart.addSeries(
-				HistogramSeries,
-				{
-					priceFormat: { type: 'volume' },
-					priceScaleId: 'volume'
-				},
-				1
-			);
-
-			const processedChartData = processCandles(initialChartData);
-
-			candlestickSeries.setData(processedChartData);
-			volumeSeries.setData(generateVolumeData(initialChartData, initialVolumeData));
-
-			const volumePane = chart.panes()[1];
-			if (volumePane) volumePane.setHeight(100);
-
-			chart.timeScale().fitContent();
-
-			const handleResize = () => chart?.applyOptions({ width: container.clientWidth });
-			const resizeObserver = new ResizeObserver(handleResize);
-			resizeObserver.observe(container);
-			handleResize();
-
-			candlestickSeries.priceScale().applyOptions({ borderColor: colors.border });
-			volumeSeries.priceScale().applyOptions({ borderColor: colors.border });
-			chart.timeScale().applyOptions({ borderColor: colors.border });
-
-			const timeScale = chart.timeScale();
-			const handleVisibleRangeChange = () => {
-				const logicalRange = timeScale.getVisibleLogicalRange();
-				if (logicalRange && logicalRange.from < 5) {
-					loadOlderChartData();
-				}
-			};
-			timeScale.subscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
-
-			return () => {
-				timeScale.unsubscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
-				resizeObserver.disconnect();
-				if (chart) {
-					chart.remove();
-					chart = null;
-				}
-			};
-		}
-	});
 
 	function formatPrice(price: number): string {
 		if (price >= 1e18) return `${(price / 1e18).toFixed(2)}Qi`;
@@ -617,21 +371,6 @@
 		return num.toLocaleString();
 	}
 
-	function generateVolumeData(candlestickData: any[], volumeData: any[]) {
-		const volumeByTime = new Map<number, number>();
-		for (const point of volumeData) {
-			if (!volumeByTime.has(point.time)) volumeByTime.set(point.time, point.volume);
-		}
-
-		return candlestickData.map((candle) => {
-			return {
-				time: candle.time,
-				value: volumeByTime.get(candle.time) ?? 0,
-				color: candle.close >= candle.open ? '#26a69a' : '#ef5350'
-			};
-		});
-	}
-
 	function formatCountdown(seconds: number): string {
 		const mins = Math.floor(seconds / 60);
 		const secs = seconds % 60;
@@ -642,7 +381,7 @@
 	let isTradingLocked = $derived(
 		Boolean(
 			coin?.isLocked &&
-				(!coin.tradingUnlocksAt || (countdown !== null && countdown > 0))
+				(!coin.tradingUnlocksAt || countdown !== 0)
 		)
 	);
 	let canTrade = $derived(!isTradingLocked || isCreator);
@@ -721,7 +460,7 @@
 		<AdminCoinManageDialog
 			bind:open={adminManageOpen}
 			{coin}
-			onSuccess={() => loadCoinData({ recreateChart: true })}
+			onSuccess={async () => { await loadCoinData(); }}
 		/>
 	{/if}
 {/if}
@@ -867,52 +606,22 @@
 			</div>
 			<!-- Price Chart with Trading Actions -->
 			<div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
-				<!-- Chart (2/3 width) -->
-				<div class="lg:col-span-2">
-					<Card.Root class="flex h-full flex-col">
-						<Card.Header class="pb-4">
-							<div class="flex items-center justify-between">
-								<Card.Title class="flex items-center gap-2">
-									<HugeiconsIcon icon={Analytics01Icon} class="h-5 w-5" />
-									Price Chart ({selectedTimeframe})
-								</Card.Title>
-								<div class="w-24">
-									<Select.Root
-										type="single"
-										bind:value={selectedTimeframe}
-										onValueChange={handleTimeframeChange}
-										disabled={chartLoading}
-									>
-										<Select.Trigger class="w-full">
-											{currentTimeframeLabel}
-										</Select.Trigger>
-										<Select.Content>
-											<Select.Group>
-												{#each timeframeOptions as option}
-													<Select.Item value={option.value} label={option.label}>
-														{option.label}
-													</Select.Item>
-												{/each}
-											</Select.Group>
-										</Select.Content>
-									</Select.Root>
-								</div>
-							</div>
-						</Card.Header>
-						<Card.Content class="flex-1 pt-0">
-							{#if !hasChartData}
-								<div class="flex h-full min-h-[320px] items-center justify-center sm:min-h-[500px]">
-									<p class="text-muted-foreground">No trading data available yet</p>
-								</div>
-							{:else}
-								<div
-									class="h-full min-h-[320px] w-full transition-opacity sm:min-h-[500px] {chartLoading
-										? 'pointer-events-none opacity-40'
-										: ''}"
-									aria-busy={chartLoading}
-									bind:this={chartContainer}
-								></div>
-							{/if}
+				<div class="min-w-0 space-y-4 lg:col-span-2">
+					{#key coinSymbol}
+						<CoinChart symbol={coin.symbol} candles={coin.poolQuoteOnly ? [] : chartData} volume={volumeData}
+							timeframe={selectedTimeframe} loading={chartLoading} loadingOlder={isLoadingHistory}
+							canLoadOlder={!!oldestTimestamp && !noMoreHistory} connected={$isConnectedStore}
+							onTimeframe={handleTimeframeChange} onLoadOlder={loadOlderChartData} />
+					{/key}
+					<Card.Root class="gap-3">
+						<Card.Header><Card.Title class="flex items-center gap-2"><Info class="text-primary size-5" /> Market details</Card.Title></Card.Header>
+						<Card.Content>
+							<dl class="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+								<div><dt class="text-muted-foreground flex items-center gap-1 text-xs"><Calendar class="size-3.5" /> Launched</dt><dd class="mt-1 font-medium">{new Date(coin.createdAt).toLocaleDateString('en-US', { dateStyle: 'medium', timeZone: 'UTC' })}</dd></div>
+								<div><dt class="text-muted-foreground text-xs">Last recorded price</dt><dd class="mt-1 font-medium">{coin.latestPriceAt ? new Date(coin.latestPriceAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }) + ' UTC' : '—'}</dd></div>
+								<div><dt class="text-muted-foreground flex items-center gap-1 text-xs"><Layers3 class="size-3.5" /> Supply in pool</dt><dd class="mt-1 font-mono font-medium">{coin.circulatingSupply > 0 ? `${(100 * coin.poolCoinAmount / coin.circulatingSupply).toFixed(1)}%` : '—'}</dd></div>
+								<div><dt class="text-muted-foreground flex items-center gap-1 text-xs"><Coins class="size-3.5" /> Swap fee</dt><dd class="mt-1 font-mono font-medium">{Number((100 * SWAP_FEE_RATE).toFixed(2))}%</dd></div>
+							</dl>
 						</Card.Content>
 					</Card.Root>
 				</div>

@@ -11,7 +11,7 @@ export async function GET({ params }) {
 	const isNumeric = /^\d+$/.test(userId);
 	const userData = await db.query.user.findFirst({
 		where: isNumeric ? eq(user.id, parseInt(userId)) : eq(user.username, userId),
-		columns: { id: true },
+		columns: { id: true, username: true },
 	});
 
 	if (!userData) throw error(404, 'User not found');
@@ -29,5 +29,5 @@ export async function GET({ params }) {
 		unlockedAt: unlockedMap.get(a.id) ?? null,
 	}));
 
-	return json({ achievements });
+	return json({ achievements, username: userData.username });
 }

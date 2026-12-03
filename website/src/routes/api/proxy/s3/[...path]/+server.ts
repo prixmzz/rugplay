@@ -11,7 +11,7 @@ export async function GET({ params, request }) {
 	if (
 		path.includes('..') ||
 		path.includes('\0') ||
-		(!path.startsWith('avatars/') && !path.startsWith('coins/'))
+		(!path.startsWith('avatars/') && !path.startsWith('coins/') && !/^badges\/badge-[a-f0-9-]+\.webp$/.test(path))
 	) {
 		throw error(400, 'Invalid path');
 	}
@@ -28,7 +28,7 @@ export async function GET({ params, request }) {
 
 		let cacheControl: string;
 
-		if (path.startsWith('coins/')) {
+		if (path.startsWith('coins/') || path.startsWith('badges/')) {
 			cacheControl = 'public, max-age=31536000, immutable';
 		} else if (path.startsWith('avatars/')) {
 			cacheControl = 'public, max-age=60';

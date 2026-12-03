@@ -1,4 +1,5 @@
 <script lang="ts">
+	import UserHoverPreview from '$lib/components/self/UserHoverPreview.svelte';
 	import '../app.css';
 
 	import * as Sidebar from '$lib/components/ui/sidebar/index.js';
@@ -198,6 +199,7 @@
 <svelte:window onkeydown={handleGlobalKeydown} />
 
 <QuickJump bind:open={quickJumpOpen} />
+<UserHoverPreview />
 
 <!-- <RenderScan /> -->
 <ModeWatcher />

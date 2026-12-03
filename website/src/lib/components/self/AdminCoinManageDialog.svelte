@@ -248,7 +248,7 @@
 			</section>
 
 			<div class="space-y-1" hidden={panel !== 'Market'}>
-				<label for="admin-coin-price" class="text-sm font-medium">Set exact price (BUSS)</label>
+				<label for="admin-coin-price" class="text-sm font-medium">Set exact price ($)</label>
 				<Input
 					id="admin-coin-price"
 					type="text"
@@ -271,7 +271,7 @@
 					['volume24h', '24-hour volume', volume24h],
 					['change24h', '24-hour change (%)', change24h],
 					['poolCoinAmount', 'Coin reserve', poolCoinAmount],
-					['poolBaseCurrencyAmount', 'BUSS reserve', poolBaseCurrencyAmount]
+					['poolBaseCurrencyAmount', 'Cash reserve ($)', poolBaseCurrencyAmount]
 				] as [key, label, value]}
 					<div class="space-y-1">
 						<label for={`admin-coin-${key}`} class="text-sm font-medium">{label}</label>

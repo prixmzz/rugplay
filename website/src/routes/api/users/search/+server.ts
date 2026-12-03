@@ -1,11 +1,12 @@
 import { json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { user } from '$lib/server/db/schema';
-import { ilike, or, sql } from 'drizzle-orm';
+import { and, eq, ilike, or, sql } from 'drizzle-orm';
 
 export async function GET({ url }) {
 	const query = (url.searchParams.get('q') ?? '').trim().replace(/^@/, '');
 	const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit') ?? '6') || 6, 1), 20);
+	const playersOnly = url.searchParams.get('players') === 'true';
 
 	if (query.length < 2 || query.length > 50) {
 		return json({ results: [] });
@@ -25,7 +26,10 @@ export async function GET({ url }) {
 			nameColor: user.nameColor
 		})
 		.from(user)
-		.where(or(ilike(user.username, contains), ilike(user.name, contains)))
+		.where(and(
+			or(ilike(user.username, contains), ilike(user.name, contains)),
+			playersOnly ? and(eq(user.isBot, false), sql`${user.isBanned} is not true`) : undefined
+		))
 		.orderBy(
 			sql`CASE
 				WHEN lower(${user.username}) = lower(${query}) THEN 0

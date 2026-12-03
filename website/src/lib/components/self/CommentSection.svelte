@@ -290,7 +290,7 @@
 
 					<div class="border-border border-b pb-4 last:border-b-0">
 						<div class="flex items-start gap-3">
-							<button onclick={() => goto(`/user/${comment.userUsername}`)} class="shrink-0 cursor-pointer">
+							<button onclick={() => goto(`/user/${comment.userUsername}`)} data-user-preview={comment.userId || comment.userUsername} class="shrink-0 cursor-pointer">
 								<Avatar.Root class="h-8 w-8">
 									<Avatar.Image src={getPublicUrl(comment.userImage)} alt={comment.userName} />
 									<Avatar.Fallback>{comment.userName?.charAt(0) || '?'}</Avatar.Fallback>

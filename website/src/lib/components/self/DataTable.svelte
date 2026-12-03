@@ -262,11 +262,11 @@
 											</div>
 										</HoverCard.Trigger>
 										<HoverCard.Content class="w-80">
-											<UserProfilePreview userId={row.userId} />
+											<UserProfilePreview userId={row.userId || cellData.username} />
 										</HoverCard.Content>
 									</HoverCard.Root>
 								{:else}
-									<div class="flex items-center gap-2">
+									<div class="flex items-center gap-2" data-user-preview={row.userId || cellData.username}>
 										<Avatar.Root class="h-7 w-7 shrink-0">
 											<Avatar.Image src={getPublicUrl(cellData.image)} alt={cellData.name} />
 											<Avatar.Fallback class="text-xs"

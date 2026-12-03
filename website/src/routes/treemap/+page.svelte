@@ -1,8 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	// @ts-ignore
-	import { chart } from 'svelte-apexcharts?client';
-	// it doens't have types idk
+	import { hierarchy, treemap } from 'd3-hierarchy';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import * as Card from '$lib/components/ui/card';
 	import { Badge } from '$lib/components/ui/badge';
@@ -14,10 +12,9 @@
 		FullScreenIcon,
 	} from '@hugeicons/core-free-icons';
 	import { formatChange, formatPrice, formatValue } from '$lib/utils';
-	import { allTradesStore } from '$lib/stores/websocket';
+	import { observeRealtime } from '$lib/stores/websocket';
 	import { Button } from '$lib/components/ui/button';
 	import SEO from '$lib/components/self/SEO.svelte';
-	import { goto } from '$app/navigation';
 
 	interface CoinData {
 		symbol: string;
@@ -36,6 +33,16 @@
 	let isLiveUpdatesEnabled = $state(true);
 	let isFullscreen = $state(false);
 	let fullscreenContainer: HTMLDivElement;
+	let chartWidth = $state(0);
+	let chartHeight = $state(0);
+	let hoveredSymbol = $state<string | null>(null);
+	let focusedSymbol = $state<string | null>(null);
+
+	interface TileData {
+		coin?: CoinData;
+		weight?: number;
+		children?: TileData[];
+	}
 
 	let tileWeights = $derived.by(() => {
 		const caps = coins.map(({ marketCap }) => Number.isFinite(marketCap) && marketCap > 0 ? marketCap : 0);
@@ -46,101 +53,27 @@
 		return weights.map((weight) => 60 / weights.length + 40 * weight / total);
 	});
 
-	let treemapOptions = $derived({
-		series: [
-			{
-				data: coins.map((coin, index) => {
-					const change = coin.priceChange24h;
-					const y = tileWeights[index];
+	let tiles = $derived.by(() => {
+		if (!chartWidth || !chartHeight || coins.length === 0) return [];
 
-					if (Math.abs(change) < 0.5) {
-						return { x: coin.symbol, y, fillColor: 'rgba(107,114,128,0.3)' };
-					}
-
-					const intensity = Math.min(Math.abs(change) / 100, 1);
-					const alpha = 0.3 + intensity * 0.7;
-
-					const base = change >= 0 ? '16,163,74' : '220,38,38';
-					return { x: coin.symbol, y, fillColor: `rgba(${base},${alpha})` };
-				})
-			}
-		],
-		chart: {
-			height: isFullscreen ? Math.max(240, window.innerHeight - 230) : 600,
-			type: 'treemap',
-			toolbar: {
-				show: false
-			},
-			background: 'transparent',
-			animations: {
-				enabled: true,
-				easing: 'easeinout',
-				speed: 200
-			},
-			events: {
-				dataPointSelection: (_event: any, _chartContext: any, config: any) => {
-					const coin = coins[config.dataPointIndex];
-					if (coin) {
-						goto(`/coin/${coin.symbol}`);
-					}
-				}
-			}
-		},
-		dataLabels: {
-			enabled: true,
-			style: {
-				fontSize: '12px',
-				fontWeight: 'bold',
-				colors: ['#ffffff']
-			},
-			formatter: (symbol: string) => symbol
-		},
-		plotOptions: {
-			treemap: {
-				distributed: true,
-				enableShades: false,
-				dataLabels: { format: 'truncate' }
-			}
-		},
-		legend: {
-			show: false
-		},
-		tooltip: {
-			enabled: true,
-			custom: function ({ dataPointIndex }: { dataPointIndex: number }) {
-				const coin = coins[dataPointIndex];
-				if (!coin) return '';
-
-				const changeColor = coin.priceChange24h >= 0 ? '#22c55e' : '#ef4444';
-
-				return `
-					<div class="p-3 bg-card border rounded-md shadow-lg">
-						<div class="font-semibold text-lg mb-2">*${coin.symbol}</div>
-						<div class="text-sm text-muted-foreground mb-1">${coin.name}</div>
-						<div class="space-y-1 text-xs">
-							<div>Price: <span class="font-mono">$${formatPrice(coin.currentPrice)}</span></div>
-							<div>${coin.isBotMarket ? 'Holder value' : 'Market Cap'}: <span class="font-mono">${formatValue(coin.marketCap)}</span></div>
-							<div>24h Volume: <span class="font-mono">${formatValue(coin.volume24h)}</span></div>
-							<div>24h Change: <span class="font-mono" style="color: ${changeColor}">${formatChange(coin.priceChange24h)}</span></div>
-						</div>
-					</div>
-				`;
-			}
-		},
-		theme: {
-			mode: 'light'
-		}
+		const root = hierarchy<TileData>({
+			children: coins.map((coin, index) => ({ coin, weight: tileWeights[index] }))
+		}).sum((node) => node.weight ?? 0);
+		const layout = treemap<TileData>().size([chartWidth, chartHeight]).paddingInner(1).round(true);
+		return layout(root).leaves().flatMap(({ data, x0, x1, y0, y1 }) => {
+			if (!data.coin || x1 <= x0 || y1 <= y0) return [];
+			return [{ coin: data.coin, x: x0, y: y0, width: x1 - x0, height: y1 - y0 }];
+		});
 	});
+	let selectedTile = $derived(tiles.find(({ coin }) => coin.symbol === (hoveredSymbol ?? focusedSymbol)));
 
-	$effect(() => {
-		if ($allTradesStore.length > 0 && isLiveUpdatesEnabled) {
-			const timeoutId = setTimeout(() => {
-				fetchCoins();
-			}, 2000);
+	function tileColor(change: number): string {
+		if (Math.abs(change) < 0.5) return 'rgba(107, 114, 128, 0.3)';
+		const alpha = 0.3 + Math.min(Math.abs(change) / 100, 1) * 0.7;
+		const base = change >= 0 ? '16,163,74' : '220,38,38';
+		return `rgba(${base},${alpha})`;
+	}
 
-			return () => clearTimeout(timeoutId);
-		}
-	});
 
 	$effect(() => {
 		function handleFullscreenChange() {
@@ -183,7 +116,7 @@
 			}
 			error = null;
 
-			const response = await fetch('/api/market?limit=100');
+			const response = await fetch('/api/market?limit=100', { signal: AbortSignal.timeout(8000) });
 			if (!response.ok) {
 				throw new Error('Failed to fetch coins data');
 			}
@@ -212,6 +145,7 @@
 
 	onMount(() => {
 		fetchCoins();
+		return observeRealtime(() => { if (isLiveUpdatesEnabled) return fetchCoins(); }, { market: true });
 	});
 </script>
 
@@ -322,7 +256,53 @@
 							{coins.length} coins
 						</Badge>
 					</div>
-					<div use:chart={treemapOptions}></div>
+					<div
+						class="relative isolate w-full"
+						style:height={isFullscreen ? 'max(240px, calc(100dvh - 230px))' : '600px'}
+						bind:clientWidth={chartWidth}
+						bind:clientHeight={chartHeight}
+					>
+						{#each tiles as tile (tile.coin.symbol)}
+							<a
+								href={`/coin/${encodeURIComponent(tile.coin.symbol)}`}
+								class="absolute flex items-center justify-center overflow-hidden rounded-sm px-1 text-xs font-bold text-white hover:brightness-125 focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+								aria-label={`${tile.coin.name} (${tile.coin.symbol})`}
+								aria-describedby={selectedTile === tile ? 'market-tile-tooltip' : undefined}
+								style:left={`${tile.x}px`}
+								style:top={`${tile.y}px`}
+								style:width={`${tile.width}px`}
+								style:height={`${tile.height}px`}
+								style:background-color={tileColor(tile.coin.priceChange24h)}
+								onpointerenter={() => (hoveredSymbol = tile.coin.symbol)}
+								onpointerleave={() => (hoveredSymbol = null)}
+								onfocus={() => (focusedSymbol = tile.coin.symbol)}
+								onblur={() => (focusedSymbol = null)}
+							>
+								{#if tile.width >= 24 && tile.height >= 16}
+									<span class="truncate">{tile.coin.symbol}</span>
+								{/if}
+							</a>
+						{/each}
+						{#if selectedTile}
+							{@const coin = selectedTile.coin}
+							<div
+								id="market-tile-tooltip"
+								role="tooltip"
+								class="bg-card pointer-events-none absolute z-20 w-56 max-w-[calc(100%-1rem)] rounded-md border p-3 shadow-lg"
+								style:left={`${Math.max(8, Math.min(selectedTile.x + 8, chartWidth - 232))}px`}
+								style:top={`${Math.max(8, Math.min(selectedTile.y + 8, chartHeight - 150))}px`}
+							>
+								<p class="font-semibold">*{coin.symbol}</p>
+								<p class="text-muted-foreground mb-2 truncate text-sm">{coin.name}</p>
+								<dl class="grid grid-cols-[1fr_auto] gap-x-2 text-xs">
+									<dt>Price</dt><dd class="font-mono">${formatPrice(coin.currentPrice)}</dd>
+									<dt>{coin.isBotMarket ? 'Holder value' : 'Market Cap'}</dt><dd class="font-mono">{formatValue(coin.marketCap)}</dd>
+									<dt>24h Volume</dt><dd class="font-mono">{formatValue(coin.volume24h)}</dd>
+									<dt>24h Change</dt><dd class="font-mono {coin.priceChange24h >= 0 ? 'text-green-500' : 'text-red-500'}">{formatChange(coin.priceChange24h)}</dd>
+								</dl>
+							</div>
+						{/if}
+					</div>
 				</Card.Content>
 			</Card.Root>
 		{/if}
@@ -371,9 +351,5 @@
 
 	:global(.fullscreen-mode) {
 		z-index: 9999;
-	}
-
-	:global(.apexcharts-treemap-rect) {
-		cursor: pointer;
 	}
 </style>

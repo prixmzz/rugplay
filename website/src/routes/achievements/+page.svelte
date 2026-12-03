@@ -3,7 +3,8 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import SEO from '$lib/components/self/SEO.svelte';
-	import { onMount } from 'svelte';
+	import { page } from '$app/state';
+	import { Check, Trophy } from 'lucide-svelte';
 	import { toast } from 'svelte-sonner';
 	import { formatValue } from '$lib/utils';
 	import {
@@ -14,8 +15,6 @@
 		type AchievementCategory,
 		type AchievementDef
 	} from '$lib/data/achievements';
-	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { Award05Icon } from '@hugeicons/core-free-icons';
 	import { NEW_ACHIEVEMENTS_COUNT } from '$lib/stores/achievements';
 	import { fetchPortfolioSummary } from '$lib/stores/portfolio-data';
 	import { fetchGemsBalance } from '$lib/stores/gems';
@@ -32,21 +31,23 @@
 	let claimingId = $state<string | null>(null);
 	let claimingAll = $state(false);
 	let selectedCategory = $state<AchievementCategory | 'all'>('all');
+	let subject = $derived(page.url.searchParams.get('user')?.trim() || null);
+	let owner = $state<string | null>(null);
+	let loadError = $state<string | null>(null);
 
 	let totalClaimed = $derived(achievements.filter((a) => a.claimed).length);
+	let completedCount = $derived(subject ? achievements.filter(a => a.unlocked).length : totalClaimed);
 	let totalAchievements = $derived(achievements.length);
 	let unclaimedCount = $derived(achievements.filter((a) => a.unlocked && !a.claimed).length);
 	let filteredAchievements = $derived(
-		selectedCategory === 'all'
-			? achievements
-			: achievements.filter((a) => a.category === selectedCategory)
+		achievements.filter(a => (!subject || a.unlocked) && (selectedCategory === 'all' || a.category === selectedCategory))
 	);
 
 	let groupedAchievements = $derived.by(() => {
 		const groups: { category: AchievementCategory; label: string; items: AchievementWithStatus[] }[] = [];
 		const cats = selectedCategory === 'all' ? ACHIEVEMENT_CATEGORIES : [selectedCategory];
 		for (const cat of cats) {
-			const items = achievements.filter((a) => a.category === cat);
+			const items = filteredAchievements.filter((a) => a.category === cat);
 			if (items.length > 0) {
 				groups.push({ category: cat, label: CATEGORY_LABEL[cat], items });
 			}
@@ -54,24 +55,40 @@
 		return groups;
 	});
 
-	onMount(async () => {
-		try {
-			const res = await fetch('/api/achievements');
-			if (res.ok) {
-				const data = await res.json();
-				achievements = data.achievements;
-				NEW_ACHIEVEMENTS_COUNT.set(data.unclaimedCount ?? 0);
-			} else {
-				toast.error('Failed to load achievements');
-			}
-		} catch {
-			toast.error('Failed to load achievements');
-		} finally {
-			loading = false;
-		}
+	$effect(() => {
+		const target = subject;
+		const controller = new AbortController();
+		selectedCategory = 'all';
+		void loadAchievements(target, controller.signal);
+		return () => controller.abort();
 	});
 
+	async function loadAchievements(target: string | null, signal: AbortSignal) {
+		loading = true;
+		loadError = null;
+		owner = null;
+		achievements = [];
+		try {
+			const endpoint = target ? `/api/user/${encodeURIComponent(target)}/achievements` : '/api/achievements';
+			const res = await fetch(endpoint, { signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]), cache: 'no-store' });
+			if (res.ok) {
+				const data = await res.json();
+				if (signal.aborted) return;
+				owner = target ? data.username : null;
+				achievements = target ? data.achievements.map((achievement: AchievementWithStatus) => ({ ...achievement, claimed: false, progress: null })) : data.achievements;
+				if (!target) NEW_ACHIEVEMENTS_COUNT.set(data.unclaimedCount ?? 0);
+			} else {
+				if (!signal.aborted) loadError = res.status === 404 ? 'This profile could not be found.' : 'Failed to load achievements.';
+			}
+		} catch {
+			if (!signal.aborted) loadError = 'Failed to load achievements.';
+		} finally {
+			if (!signal.aborted) loading = false;
+		}
+	}
+
 	async function claimAchievement(achievementId: string) {
+		if (subject) return;
 		claimingId = achievementId;
 		try {
 			const res = await fetch('/api/achievements/claim', {
@@ -81,10 +98,10 @@
 			});
 			if (res.ok) {
 				const data = await res.json();
-				achievements = achievements.map((a) =>
-					a.id === achievementId ? { ...a, claimed: true } : a
-				);
-				NEW_ACHIEVEMENTS_COUNT.set(unclaimedCount);
+				if (!subject) {
+					achievements = achievements.map((a) => a.id === achievementId ? { ...a, claimed: true } : a);
+					NEW_ACHIEVEMENTS_COUNT.set(unclaimedCount);
+				}
 				toast.success(`Reward claimed!`, {
 					description: `+${formatValue(data.cashReward)} cash, +${data.gemReward} gems`,
 				});
@@ -101,6 +118,7 @@
 	}
 
 	async function claimAll() {
+		if (subject) return;
 		claimingAll = true;
 		try {
 			const res = await fetch('/api/achievements/claim', {
@@ -110,9 +128,7 @@
 			});
 			if (res.ok) {
 				const data = await res.json();
-				achievements = achievements.map((a) =>
-					a.unlocked ? { ...a, claimed: true } : a
-				);
+				if (!subject) achievements = achievements.map((a) => a.unlocked ? { ...a, claimed: true } : a);
 				NEW_ACHIEVEMENTS_COUNT.set(0);
 				toast.success(`Claimed ${data.claimed} achievements!`, {
 					description: `+${formatValue(data.cashReward)} cash, +${data.gemReward} gems`,
@@ -146,18 +162,20 @@
 		<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
 			<div>
 				<h1 class="flex items-center gap-2 text-2xl font-bold md:text-3xl">
-					<HugeiconsIcon icon={Award05Icon} class="h-7 w-7 text-yellow-500" />
-					Achievements
+					<Trophy class="size-7 text-yellow-500" />
+					{owner ? `@${owner}’s achievements` : 'Achievements'}
 				</h1>
 				<p class="text-muted-foreground text-sm md:text-base">
 					{#if loading}
 						Loading...
-					{:else}
-						{totalClaimed} / {totalAchievements} claimed
+					{:else if !loadError}
+						{completedCount} / {totalAchievements} {subject ? 'earned' : 'claimed'}
 					{/if}
 				</p>
 			</div>
-			{#if !loading && unclaimedCount > 0}
+			{#if owner && subject}
+				<Button size="sm" variant="outline" href={`/user/${encodeURIComponent(subject)}`}>Back to profile</Button>
+			{:else if !loading && !subject && unclaimedCount > 0}
 				<Button
 					size="sm"
 					onclick={claimAll}
@@ -169,11 +187,11 @@
 		</div>
 
 		<!-- Progress bar -->
-		{#if !loading}
+		{#if !loading && !loadError}
 			<div class="bg-muted mt-4 h-3 w-full overflow-hidden rounded-full">
 				<div
 					class="h-full rounded-full bg-yellow-500 transition-all duration-500"
-					style="width: {totalAchievements > 0 ? (totalClaimed / totalAchievements) * 100 : 0}%"
+					style="width: {totalAchievements > 0 ? (completedCount / totalAchievements) * 100 : 0}%"
 				></div>
 			</div>
 		{/if}
@@ -207,6 +225,8 @@
 				<div class="bg-muted h-32 animate-pulse rounded-lg"></div>
 			{/each}
 		</div>
+	{:else if loadError}
+		<p class="text-muted-foreground rounded-lg border p-6 text-center">{loadError}</p>
 	{:else}
 		{#each groupedAchievements as group}
 			<div class="mb-8">
@@ -214,9 +234,9 @@
 				<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
 					{#each group.items as achievement}
 									<Card.Root
-									class="relative h-full overflow-hidden transition-all duration-200 {achievement.unlocked && !achievement.claimed
+									class="relative h-full overflow-hidden transition-all duration-200 {achievement.unlocked && !achievement.claimed && !subject
 										? 'border-yellow-500/50 bg-yellow-500/10 shadow-md shadow-yellow-500/10'
-										: achievement.claimed
+										: achievement.unlocked
 											? 'border-yellow-500/30 bg-yellow-500/5 shadow-sm'
 											: 'opacity-60'}"
 								>
@@ -231,8 +251,8 @@
 												<h3 class="truncate text-sm font-semibold">{achievement.name}</h3>
 												<p class="text-muted-foreground mt-0.5 line-clamp-2 text-xs">{achievement.description}</p>
 											</div>
-											{#if achievement.unlocked && achievement.claimed}
-												<div class="text-muted-foreground absolute right-2 top-2 text-lg">✓</div>
+											{#if achievement.unlocked && (subject || achievement.claimed)}
+												<Check class="text-muted-foreground absolute right-2 top-2 size-4" aria-label={subject ? 'Earned' : 'Claimed'} />
 											{/if}
 										</div>
 										<div class="mt-auto flex flex-col gap-1.5 pt-2 ml-2">
@@ -244,7 +264,7 @@
 													{formatValue(achievement.cashReward)} + {achievement.gemReward} gems
 												</span>
 											</div>
-											{#if achievement.unlocked && !achievement.claimed}
+											{#if !subject && achievement.unlocked && !achievement.claimed}
 												<Button
 													size="sm"
 													class="h-7 w-full text-xs"
@@ -277,7 +297,7 @@
 
 		{#if filteredAchievements.length === 0}
 			<div class="flex h-60 flex-col items-center justify-center">
-				<p class="text-muted-foreground text-lg">No achievements in this category</p>
+				<p class="text-muted-foreground text-lg">{subject && selectedCategory === 'all' ? 'No achievements earned yet' : 'No achievements in this category'}</p>
 			</div>
 		{/if}
 	{/if}

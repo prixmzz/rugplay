@@ -29,25 +29,41 @@ const coinSockets = new Map<string, Set<ServerWebSocket<WebSocketData>>>();
 const userSockets = new Map<string, Set<ServerWebSocket<WebSocketData>>>();
 const connections = new Set<ServerWebSocket<WebSocketData>>();
 const pingIntervals = new WeakMap<ServerWebSocket<WebSocketData>, NodeJS.Timeout>();
+let subscriptionsReady = false;
+let subscriptionVersion = 0;
 
 redis.on('error', (err) => console.error('Redis Client Error', err));
 
-redis.on('connect', () => {
-	redis.psubscribe('comments:*', 'prices:*', 'notifications:*', (err, count) => {
-		if (err) console.error("Failed to psubscribe to patterns", err);
-		else console.log(`Successfully psubscribed to patterns. Active psubscriptions: ${count}`);
-	});
+function reportStatus(ready: boolean) {
+	subscriptionsReady = ready;
+	for (const ws of connections) {
+		if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stream_status', ready }));
+	}
+}
 
-	redis.subscribe('trades:all', 'trades:large', 'arcade:activity', (err, count) => {
-		if (err) console.error("Failed to subscribe to channels", err);
-		else console.log(`Successfully subscribed to channels. Active subscriptions: ${count}`);
-	});
+redis.on('close', () => {
+	subscriptionVersion++;
+	reportStatus(false);
+});
+
+redis.on('ready', async () => {
+	const version = ++subscriptionVersion;
+	try {
+		await Promise.all([
+			redis.psubscribe('comments:*', 'prices:*', 'holders:*', 'notifications:*'),
+			redis.subscribe('trades:all', 'trades:large', 'arcade:activity', 'markets:change')
+		]);
+		if (version === subscriptionVersion) reportStatus(true);
+	} catch (error) {
+		if (version === subscriptionVersion) reportStatus(false);
+		console.error('Could not subscribe to the live data streams:', error);
+	}
 });
 
 redis.on('pmessage', (pattern, channel, msg) => {
 	try {
-		if (channel.startsWith('comments:')) {
-			const coinSymbol = channel.substring('comments:'.length);
+		if (channel.startsWith('comments:') || channel.startsWith('holders:')) {
+			const coinSymbol = channel.slice(channel.indexOf(':') + 1);
 			const sockets = coinSockets.get(coinSymbol);
 			if (sockets) {
 				for (const ws of sockets) {
@@ -91,7 +107,7 @@ redis.on('pmessage', (pattern, channel, msg) => {
 
 redis.on('message', (channel, msg) => {
 	try {
-		if (channel === 'trades:all' || channel === 'trades:large') {
+		if (channel === 'trades:all' || channel === 'trades:large' || channel === 'markets:change') {
 			for (const ws of connections) {
 				if (ws.readyState === WebSocket.OPEN) {
 					ws.send(msg);
@@ -240,6 +256,7 @@ const server = Bun.serve<WebSocketData, undefined>({
 		},
 		open(ws) {
 			connections.add(ws);
+			ws.send(JSON.stringify({ type: 'stream_status', ready: subscriptionsReady }));
 			const interval = setInterval(() => {
 				if (ws.readyState === 1) {
 					ws.send(JSON.stringify({ type: 'ping' }));

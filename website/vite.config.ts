@@ -1,9 +1,12 @@
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vite';
-import { isoImport } from 'vite-plugin-iso-import';
 
 export default defineConfig({
-	plugins: [sveltekit(), isoImport()],
+	plugins: [sveltekit()],
+	ssr: {
+		// Keep Better Auth and its adapters in the Node dependency graph.
+		external: ['better-auth']
+	},
 	server: {
 		allowedHosts: true
 	}

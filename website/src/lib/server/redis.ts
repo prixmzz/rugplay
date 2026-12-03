@@ -105,7 +105,9 @@ function createMemoryRedis() {
 
 async function initRedis() {
     if (env.DISABLE_REDIS === 'true') {
-        console.warn('⚠️  DISABLE_REDIS=true - using in-memory stub (no live feeds, single-process only)');
+        if (!building) {
+            console.warn('⚠️  DISABLE_REDIS=true - using in-memory stub (no live feeds, single-process only)');
+        }
         return createMemoryRedis();
     }
 

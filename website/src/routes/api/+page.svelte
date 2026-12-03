@@ -10,13 +10,13 @@
 	import Codeblock from '$lib/components/self/Codeblock.svelte';
 	import { USER_DATA } from '$lib/stores/user-data';
 	import SignInConfirmDialog from '$lib/components/self/SignInConfirmDialog.svelte';
+	import { untrack } from 'svelte';
 
 	let { data } = $props();
 	let apiKey = $state(null);
-	let apiKeyId = $state<string | null>(data.apiKey?.id || null);
+	let apiKeyId = $state<string | null>(untrack(() => data.apiKey?.id ?? null));
 	let justCreated = $state(false);
-	let credits = $state(data.apiKey?.remaining || 0);
-	let todayUsage = $state(data.todayUsage || 0);
+	let todayUsage = $derived(data.todayUsage || 0);
 	let shouldSignIn = $state(false);
 
 	const maxDailyRequests = 2000;
@@ -40,10 +40,9 @@
 				method: 'POST'
 			});
 			if (!response.ok) throw new Error('Failed to create key');
-			const { id, key, remaining } = await response.json();
+			const { id, key } = await response.json();
 			apiKeyId = id;
 			apiKey = key;
-			credits = remaining;
 
 			justCreated = true;
 			toast.success('API key created');
@@ -61,10 +60,9 @@
 				method: 'POST'
 			});
 			if (!response.ok) throw new Error('Failed to regenerate key');
-			const { id, key, remaining } = await response.json();
+			const { id, key } = await response.json();
 			apiKeyId = id;
 			apiKey = key;
-			credits = remaining;
 			justCreated = true;
 			toast.success('API key regenerated');
 		} catch (err) {

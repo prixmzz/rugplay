@@ -1,7 +1,7 @@
-import { json } from '@sveltejs/kit';
+import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { transaction, user, coin } from '$lib/server/db/schema';
-import { and, desc, gte, eq, inArray, or } from 'drizzle-orm';
+import { and, desc, gte, eq, inArray, or, type SQL } from 'drizzle-orm';
 import { validateSearchParams } from '$lib/utils/validation';
 
 export async function GET({ url }) {
@@ -9,11 +9,17 @@ export async function GET({ url }) {
     const requestedLimit = params.getPositiveInt('limit', 100);
     const limit = Math.min(requestedLimit, 1000);
     const minValue = params.getNonNegativeFloat('minValue', 0);
+    const actor = url.searchParams.get('actor');
     const includeBotSwaps = url.searchParams.get('includeBotSwaps') === 'true';
     const minimum = gte(transaction.totalBaseCurrencyAmount, minValue.toString());
 
-    try {
-        const trades = await db
+    const botSwap = and(eq(user.isBot, true), inArray(transaction.type, ['BUY', 'SELL']));
+    const filter = and(
+        actor === 'bot' ? botSwap : actor === 'player' ? eq(user.isBot, false) : undefined,
+        minValue > 0 ? (includeBotSwaps ? or(minimum, botSwap) : minimum) : undefined
+    );
+    function selectTrades(where: SQL | undefined, size: number) {
+        return db
             .select({
                 id: transaction.id,
                 type: transaction.type,
@@ -32,15 +38,17 @@ export async function GET({ url }) {
             .from(transaction)
             .innerJoin(user, eq(user.id, transaction.userId))
             .innerJoin(coin, eq(coin.id, transaction.coinId))
-            .where(
-                minValue > 0
-                    ? includeBotSwaps
-                        ? or(minimum, and(eq(user.isBot, true), inArray(transaction.type, ['BUY', 'SELL'])))
-                        : minimum
-                    : undefined
-            )
+            .where(where)
             .orderBy(desc(transaction.timestamp), desc(transaction.id))
-            .limit(limit);
+            .limit(size);
+    }
+
+    try {
+        const trades = await selectTrades(filter, limit);
+        if (includeBotSwaps && (!actor || actor === 'all') && !trades.some(trade => trade.isBot)) {
+            const [latestBot] = await selectTrades(and(botSwap, gte(transaction.timestamp, new Date(Date.now() - 3600_000))), 1);
+            if (latestBot) trades.splice(limit - 1, 1, latestBot);
+        }
 
         const formattedTrades = trades.map(trade => ({
             id: trade.id,
@@ -59,8 +67,8 @@ export async function GET({ url }) {
         }));
 
         return json({ trades: formattedTrades });
-    } catch (error) {
-        console.error('Error fetching recent trades:', error);
-        return json({ trades: [] });
+    } catch (cause) {
+        console.error('Error fetching recent trades:', cause);
+        throw error(500, 'Could not load recent trades');
     }
 }

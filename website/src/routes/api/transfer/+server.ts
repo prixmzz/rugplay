@@ -4,6 +4,7 @@ import { db } from '$lib/server/db';
 import { user, userPortfolio, coin, transaction, season, seasonParticipant } from '$lib/server/db/schema';
 import { eq, and, inArray, asc } from 'drizzle-orm';
 import { createNotification } from '$lib/server/notification';
+import { publishHoldersUpdate } from '$lib/server/realtime';
 import { formatValue } from '$lib/utils';
 import { formatTradeAmount, MAX_TRADE_UNITS, parseTradeAmount, tradeAmountNumber } from '$lib/utils/swap';
 import { checkAndAwardAchievements } from '$lib/server/achievements';
@@ -294,6 +295,7 @@ export const POST: RequestHandler = async ({ request }) => {
                         `/coin/${normalizedSymbol}`
                     );
                 });
+                afterCommit.push(async () => publishHoldersUpdate(normalizedSymbol));
 
                 afterCommit.push(() => checkAndAwardAchievements(senderId, ['social']));
 

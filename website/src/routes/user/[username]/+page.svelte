@@ -6,11 +6,12 @@
 	import DataTable from '$lib/components/self/DataTable.svelte';
 	import ProfileBadges from '$lib/components/self/ProfileBadges.svelte';
 	import UserName from '$lib/components/self/UserName.svelte';
+	import { Activity, Gamepad2, LayoutGrid, Trophy, Wallet } from 'lucide-svelte';
 	import { getCosmetic } from '$lib/data/shop-catalog';
 	import ProfileSkeleton from '$lib/components/self/skeletons/ProfileSkeleton.svelte';
 	import SEO from '$lib/components/self/SEO.svelte';
 	import { getPublicUrl, formatPrice, formatValue, formatQuantity, formatDate } from '$lib/utils';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
@@ -43,9 +44,17 @@
 
 	let { data } = $props();
 	let username = $derived(data.username);
+	const profileSections = [
+		{ id: 'overview', label: 'Overview', Icon: LayoutGrid },
+		{ id: 'portfolio', label: 'Portfolio', Icon: Wallet },
+		{ id: 'activity', label: 'Trades', Icon: Activity },
+		{ id: 'achievements', label: 'Achievements', Icon: Trophy },
+		{ id: 'arcade', label: 'Arcade', Icon: Gamepad2 }
+	] as const;
+	let profileSection = $state<(typeof profileSections)[number]['id']>('overview');
 
-	let profileData = $state(data.profileData);
-	let recentTransactions = $state(data.recentTransactions);
+	let profileData = $state(untrack(() => data.profileData));
+	let recentTransactions = $state(untrack(() => data.recentTransactions));
 	let loading = $state(false);
 	let userAchievements = $state<any[]>([]);
 
@@ -627,7 +636,7 @@
 		</div>
 	{:else}
 		<!-- Profile Header Card -->
-		<Card.Root class="mb-6 py-0">
+		<Card.Root class="from-primary/8 to-card mb-5 overflow-hidden bg-gradient-to-br py-0">
 			<Card.Content class="p-4 sm:p-6">
 				<div class="flex flex-col gap-4 sm:flex-row sm:items-start">
 					<!-- Avatar -->
@@ -655,7 +664,7 @@
 							<p class="text-muted-foreground truncate text-lg">@{profileData.profile.username}</p>
 							{#if getCosmetic('profiletitle', profileData.profile.profileTitle)}
 								{@const title = getCosmetic('profiletitle', profileData.profile.profileTitle)!}
-								<p class="mt-0.5 text-sm font-semibold {title.classes}">{title.label}</p>
+								<p class="mt-0.5 text-sm font-semibold {title.classes}" style={title.style ?? ''}>{title.label}</p>
 							{/if}
 						</div>
 
@@ -754,6 +763,13 @@
 			</Card.Content>
 		</Card.Root>
 
+		<nav aria-label="Profile sections" class="bg-card mb-5 flex flex-wrap gap-1 rounded-xl border p-1.5">
+			{#each profileSections as section (section.id)}
+				<button type="button" aria-pressed={profileSection === section.id} onclick={() => profileSection = section.id}
+					class="flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium {profileSection === section.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}"><section.Icon class="size-4" />{section.label}</button>
+			{/each}
+		</nav>
+		{#if profileSection === 'overview'}
 		<!-- Main Portfolio Stats -->
 		<div class="mb-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
 			<!-- Total Portfolio Value -->
@@ -816,6 +832,8 @@
 			</Card.Root>
 		</div>
 
+		{/if}
+		{#if profileSection === 'activity'}
 		<!-- Buy & Sell Activity Breakdown -->
 		<div class="mb-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
 			<!-- Buy Activity -->
@@ -895,6 +913,8 @@
 			</Card.Root>
 		</div>
 
+		{/if}
+		{#if profileSection === 'arcade'}
 		<!-- Arcade Stats -->
 		<div class="mb-6 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
 			<!-- Total Wins -->
@@ -959,6 +979,8 @@
 			</Card.Root>
 		</div>
 
+		{/if}
+		{#if profileSection === 'achievements' || profileSection === 'overview'}
 		<!-- Achievements -->
 		{#if userAchievements.length > 0}
 			<Card.Root class="mb-6">
@@ -968,7 +990,7 @@
 							<HugeiconsIcon icon={Award05Icon} class="h-5 w-5 text-yellow-500" />
 							Achievements ({userAchievements.filter((a) => a.unlocked).length}/{userAchievements.length})
 						</Card.Title>
-						<Button variant="outline" size="sm" onclick={() => goto('/achievements')}>
+						<Button variant="outline" size="sm" href={`/achievements?user=${profileData.profile.id}`}>
 							View All
 						</Button>
 					</div>
@@ -1001,6 +1023,8 @@
 			</Card.Root>
 		{/if}
 
+		{/if}
+		{#if profileSection === 'portfolio'}
 		<!-- Holdings -->
 		{#if holdings.length > 0}
 			<Card.Root class="mb-6">
@@ -1047,6 +1071,8 @@
 			</Card.Root>
 		{/if}
 
+		{/if}
+		{#if profileSection === 'activity'}
 		<!-- Recent Trading Activity -->
 		<Card.Root>
 			<Card.Header class="pb-3">
@@ -1067,5 +1093,6 @@
 				/>
 			</Card.Content>
 		</Card.Root>
+		{/if}
 	{/if}
 </div>

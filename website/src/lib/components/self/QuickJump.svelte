@@ -70,12 +70,7 @@
 		{ title: 'Settings', url: '/settings', icon: Settings01Icon, auth: true, keywords: 'account profile' },
 		{ title: 'API', url: '/api', icon: Key01Icon, auth: true, keywords: 'keys developer' },
 		{ title: 'Info', url: '/info', icon: InformationCircleIcon, keywords: 'guide about help statistics' },
-		{ title: 'Admin: Users', url: '/admin/users', icon: Shield01Icon, admin: true },
-		{ title: 'Admin: Coins', url: '/admin/coins', icon: Shield01Icon, admin: true },
-		{ title: 'Admin: Badges', url: '/admin/badges', icon: Shield01Icon, admin: true },
-		{ title: 'Admin: Bot activity', url: '/admin/bots', icon: Shield01Icon, admin: true },
-		{ title: 'Admin: Promo codes', url: '/admin/promo', icon: Shield01Icon, admin: true },
-		{ title: 'Admin: Seasons', url: '/admin/seasons', icon: Shield01Icon, admin: true }
+		{ title: 'Admin workspace', url: '/admin', icon: Shield01Icon, admin: true }
 	];
 
 	const FILTERS = [
@@ -452,6 +447,7 @@
 				<button
 					type="button"
 					data-index={index}
+					data-user-preview={item.kind === 'user' ? item.user.username : undefined}
 					tabindex="-1"
 					class="flex w-full cursor-pointer items-center gap-3 rounded-md px-2 py-2 text-left text-sm {index ===
 					selected

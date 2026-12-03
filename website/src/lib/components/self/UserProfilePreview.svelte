@@ -1,20 +1,22 @@
 <script lang="ts" module>
-	import type { UserProfileData as CachedProfile } from '$lib/types/user-profile';
+	import type { UserProfile, UserStats } from '$lib/types/user-profile';
+	type CachedProfile = { profile: UserProfile; stats: Pick<UserStats, 'baseCurrencyBalance' | 'totalPortfolioValue'> };
 
 	const CACHE_TTL_MS = 60_000;
 	const MAX_CACHED = 100;
-	const profileCache = new Map<number, { at: number; request: Promise<CachedProfile | null> }>();
+	const profileCache = new Map<string, { at: number; request: Promise<CachedProfile | null> }>();
 
-	function loadProfile(id: number): Promise<CachedProfile | null> {
+	function loadProfile(id: string): Promise<CachedProfile | null> {
 		const cached = profileCache.get(id);
 		if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.request;
 
-		const request = fetch(`/api/user/${id}`)
+		const request = fetch(`/api/user/${encodeURIComponent(id)}?view=preview`, { signal: AbortSignal.timeout(8000) })
 			.then((response) => (response.ok ? (response.json() as Promise<CachedProfile>) : null))
 			.catch(() => null);
 
 		if (profileCache.size >= MAX_CACHED) {
-			profileCache.delete(profileCache.keys().next().value as number);
+			const oldest = profileCache.keys().next().value;
+			if (oldest) profileCache.delete(oldest);
 		}
 		profileCache.set(id, { at: Date.now(), request });
 		request.then((result) => {
@@ -31,17 +33,16 @@
 	import ProfileBadges from './ProfileBadges.svelte';
 	import { getCosmetic } from '$lib/data/shop-catalog';
 	import { getPublicUrl, formatValue } from '$lib/utils';
-	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { Calendar01Icon, Wallet01Icon } from '@hugeicons/core-free-icons';
-	import type { UserProfileData } from '$lib/types/user-profile';
+	import { Calendar, Wallet } from 'lucide-svelte';
+	import UserName from './UserName.svelte';
 
-	let { userId, showBio = true }: { userId: number, showBio?: boolean } = $props();
+	let { userId, showBio = true }: { userId: number | string, showBio?: boolean } = $props();
 
-	let userData = $state<UserProfileData | null>(null);
+	let userData = $state<CachedProfile | null>(null);
 	let loading = $state(true);
 	let error = $state(false);
 
-	async function fetchUserData(id: number, signal: AbortSignal) {
+	async function fetchUserData(id: string, signal: AbortSignal) {
 		loading = true;
 		error = false;
 
@@ -62,7 +63,7 @@
 	$effect(() => {
 		if (userId) {
 			const abortController = new AbortController();
-			fetchUserData(userId, abortController.signal);
+			fetchUserData(String(userId), abortController.signal);
 
 			return () => {
 				abortController.abort();
@@ -72,6 +73,7 @@
 
 	let profile = $derived(userData?.profile);
 	let stats = $derived(userData?.stats);
+	let extraBadges = $derived(Math.max(0, (profile?.customBadges?.length ?? 0) - 5));
 </script>
 
 <div class="p-4">
@@ -112,27 +114,29 @@
 				<Avatar.Fallback class="text-sm">{profile.name?.charAt(0) || '?'}</Avatar.Fallback>
 			</Avatar.Root>
 			<div class="min-w-0 flex-1 space-y-1">
-				<div class="flex min-w-0 items-center gap-2">
-					<h4 class="max-w-[150px] truncate text-sm font-semibold sm:max-w-[200px]">
-						{profile.name}
-					</h4>
-					<ProfileBadges user={profile} showId={true} size="sm" />
-				</div>
-				<p class="text-muted-foreground text-sm">@{profile.username}</p>
+				<h4 class="min-w-0 truncate text-sm font-semibold"><UserName name={profile.name} nameColor={profile.nameColor} /></h4>
+				<p class="text-muted-foreground truncate text-sm">@{profile.username}</p>
 				{#if getCosmetic('profiletitle', profile.profileTitle)}
 					{@const title = getCosmetic('profiletitle', profile.profileTitle)!}
-					<p class="text-xs font-medium {title.classes}">{title.label}</p>
+					<p class="text-xs font-medium {title.classes}" style={title.style ?? ''}>{title.label}</p>
 				{/if}
 
 				{#if profile.bio && showBio}
 					<p class="text-sm">{profile.bio}</p>
 				{/if}
 
+			</div>
+		</div>
+		<div class="mt-3 space-y-2">
+			<div class="flex flex-wrap items-center gap-1.5">
+				<ProfileBadges user={{ ...profile, customBadges: profile.customBadges?.slice(0, 5) }} showId={false} size="sm" />
+				{#if extraBadges}<Badge variant="secondary">+{extraBadges}</Badge>{/if}
+			</div>
 				{#if stats}
 					<div class="space-y-1 pt-2">
 						<div class="flex items-center justify-between">
 							<span class="text-muted-foreground flex items-center gap-1 text-xs">
-								<HugeiconsIcon icon={Wallet01Icon} class="h-3 w-3" />
+								<Wallet class="size-3" />
 								Portfolio
 							</span>
 							<span class="font-mono text-sm font-medium">
@@ -142,7 +146,7 @@
 
 						<div class="flex items-center justify-between">
 							<span class="text-muted-foreground flex items-center gap-1 text-xs">
-								<HugeiconsIcon icon={Wallet01Icon} class="h-3 w-3" />
+								<Wallet class="size-3" />
 								Cash
 							</span>
 							<span class="text-success font-mono text-sm font-medium">
@@ -153,7 +157,7 @@
 				{/if}
 
 				<div class="flex items-center pt-2">
-					<HugeiconsIcon icon={Calendar01Icon} class="mr-2 h-4 w-4 opacity-70" />
+					<Calendar class="mr-2 size-4 opacity-70" />
 					<span class="text-muted-foreground text-xs">
 						Joined {new Date(profile.createdAt).toLocaleDateString('en-US', {
 							year: 'numeric',
@@ -161,7 +165,6 @@
 						})}
 					</span>
 				</div>
-			</div>
 		</div>
 	{/if}
 </div>

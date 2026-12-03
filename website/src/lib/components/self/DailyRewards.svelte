@@ -1,19 +1,14 @@
 <script lang="ts">
 	import { Button } from '$lib/components/ui/button';
-	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import {
-		GiftIcon,
-		Clock01Icon,
-		Loading03Icon,
-		Tick01Icon,
-		StarIcon
-	} from '@hugeicons/core-free-icons';
+	import { Check, Clock3, Gift, LoaderCircle } from 'lucide-svelte';
 	import { USER_DATA } from '$lib/stores/user-data';
 	import { fetchPortfolioSummary } from '$lib/stores/portfolio-data';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { formatTimeRemaining } from '$lib/utils';
 	import { haptic } from '$lib/stores/haptics';
+
+	let { compact = false }: { compact?: boolean } = $props();
 
 	interface RewardStatus {
 		canClaim: boolean;
@@ -37,6 +32,13 @@
 	let claimableAt = $state<number | null>(null);
 	let now = $state(Date.now());
 	let timeRemaining = $derived(claimableAt === null ? 0 : Math.max(0, claimableAt - now));
+	let label = $derived.by(() => {
+		if (claimState === 'loading') return 'Claiming daily reward…';
+		if (claimState === 'success') return 'Daily reward claimed';
+		if (error) return 'Retry loading daily reward';
+		if (!rewardStatus) return 'Loading daily reward…';
+		return rewardStatus.canClaim ? `Claim $${formatCurrency(rewardStatus.rewardAmount)} daily reward` : `Next reward in ${formatTimeRemaining(timeRemaining)}`;
+	});
 
 	$effect(() => {
 		if ($USER_DATA) {
@@ -54,8 +56,10 @@
 	});
 
 	async function fetchRewardStatus() {
+		const id = $USER_DATA?.id;
 		try {
-			const response = await fetch('/api/rewards/claim');
+			const response = await fetch('/api/rewards/claim', { signal: AbortSignal.timeout(8000) });
+			if (id !== $USER_DATA?.id) return;
 			if (response.ok) {
 				const status: RewardStatus = await response.json();
 				rewardStatus = status;
@@ -66,6 +70,7 @@
 				error = 'Failed to fetch reward status';
 			}
 		} catch (err) {
+			if (id !== $USER_DATA?.id) return;
 			error = 'Network error';
 			console.error('Error fetching reward status:', err);
 		}
@@ -159,23 +164,22 @@
 </script>
 
 <Button
-	onclick={claimReward}
-	disabled={claimState === 'loading' || !rewardStatus?.canClaim}
-	class="w-full transition-all duration-300"
+	onclick={() => error ? fetchRewardStatus() : claimReward()}
+	disabled={claimState === 'loading' || (!error && !rewardStatus?.canClaim)}
+	class="w-full transition-colors {compact ? 'size-8 p-0' : ''}"
+	aria-label={label}
+	title={compact ? label : undefined}
 	size="sm"
 	variant={claimState === 'success' ? 'secondary' : rewardStatus?.canClaim ? 'default' : 'outline'}
 >
-	{#if !rewardStatus || claimState === 'loading'}
-		<HugeiconsIcon icon={Loading03Icon} class="h-4 w-4 animate-spin" />
-		<span>{!rewardStatus ? 'Loading...' : 'Claiming...'}</span>
+	{#if claimState === 'loading' || (!rewardStatus && !error)}
+		<LoaderCircle class="size-4 animate-spin" />
 	{:else if claimState === 'success'}
-		<HugeiconsIcon icon={Tick01Icon} class="h-4 w-4" />
-		<span>Claimed!</span>
-	{:else if rewardStatus.canClaim}
-		<HugeiconsIcon icon={GiftIcon} class="h-4 w-4" />
-		<span>Claim ${formatCurrency(rewardStatus.rewardAmount)}</span>
+		<Check class="size-4" />
+	{:else if rewardStatus?.canClaim || error}
+		<Gift class="size-4" />
 	{:else}
-		<HugeiconsIcon icon={Clock01Icon} class="h-4 w-4" />
-		<span>Next in {formatTimeRemaining(timeRemaining)}</span>
+		<Clock3 class="size-4" />
 	{/if}
+	{#if !compact}<span class="truncate">{label}</span>{/if}
 </Button>

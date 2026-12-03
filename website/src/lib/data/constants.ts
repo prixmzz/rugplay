@@ -1,5 +1,7 @@
 // FILE UPLOAD
 export const MAX_FILE_SIZE = 1 * 1024 * 1024; // 1MB
+// Leave room for multipart fields within adapter-node's default 512 KiB limit.
+export const MAX_BADGE_ART_SIZE = 500 * 1024;
 
 // COIN CREATION COSTS
 export const CREATION_FEE = 100; // $100 creation fee

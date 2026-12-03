@@ -4,11 +4,14 @@
 	import * as Avatar from '$lib/components/ui/avatar';
 	import { ScrollArea } from '$lib/components/ui/scroll-area/index.js';
 	import { Badge } from '$lib/components/ui/badge';
+	import { Bot, RefreshCw } from 'lucide-svelte';
+	import { untrack } from 'svelte';
+	import { holdersUpdateStore, snapshotRevision } from '$lib/stores/websocket';
+	import { coalescedRefresh } from '$lib/utils/coalesced-refresh';
 	import { Button } from '$lib/components/ui/button';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { UserGroupIcon } from '@hugeicons/core-free-icons';
 	import { goto } from '$app/navigation';
-	import { toast } from 'svelte-sonner';
 	import { getPublicUrl, formatQuantity, formatValue } from '$lib/utils';
 	import DataTable from './DataTable.svelte';
 	import HoldersSkeleton from './skeletons/HoldersSkeleton.svelte';
@@ -28,6 +31,7 @@
 	interface HoldersData {
 		coinSymbol: string;
 		totalHolders: number;
+		botHolders: number;
 		circulatingSupply: number;
 		poolInfo: {
 			coinAmount: number;
@@ -42,10 +46,15 @@
 	let loading = $state(true);
 	let holdersData = $state<HoldersData | null>(null);
 	let modalOpen = $state(false);
+	let actor = $state<'all' | 'player' | 'bot'>('all');
+	let visibleCount = $derived(holdersData ? actor === 'bot' ? holdersData.botHolders : actor === 'player' ? holdersData.totalHolders - holdersData.botHolders : holdersData.totalHolders : 0);
+	let refresh: ReturnType<typeof coalescedRefresh> | undefined;
 
-	async function fetchHolders(symbol: string, signal: AbortSignal) {
+	async function fetchHolders(symbol: string, actor: string, signal: AbortSignal) {
 		try {
-			const response = await fetch(`/api/coin/${encodeURIComponent(symbol)}/holders?limit=50`, { signal });
+			const response = await fetch(`/api/coin/${encodeURIComponent(symbol)}/holders?limit=50&actor=${actor}`, {
+				signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]), cache: 'no-store'
+			});
 
 			if (!response.ok) {
 				if (response.status === 404) {
@@ -59,38 +68,38 @@
 		} catch (e) {
 			if (signal.aborted) return;
 			console.error('Failed to fetch holders:', e);
-			if (symbol === coinSymbol) toast.error('Failed to load top holders');
 		} finally {
 			if (!signal.aborted && symbol === coinSymbol) loading = false;
 		}
 	}
 
-	let loadedSymbol: string | null = null;
-	let loadedRefreshKey = 0;
-
-	// The parent passes `coin.symbol`, so this effect re-runs every time the coin
-	// object is replaced (each live price tick). Only hit the API when the symbol
-	// or the refresh key really changed.
 	$effect(() => {
 		const symbol = coinSymbol;
-		const key = refreshKey;
+		const filter = actor;
 		if (!symbol) return;
-
-		if (symbol !== loadedSymbol) {
-			loading = true;
-			holdersData = null;
-		} else if (key === loadedRefreshKey) {
-			return;
-		}
-
-		loadedSymbol = symbol;
-		loadedRefreshKey = key;
+		loading = true;
+		holdersData = null;
 		const controller = new AbortController();
-		const timer = setTimeout(() => void fetchHolders(symbol, controller.signal), loading ? 0 : 250);
+		const task = coalescedRefresh(() => fetchHolders(symbol, filter, controller.signal), 300);
+		refresh = task;
+		const unsubscribe = holdersUpdateStore.subscribe((update) => {
+			if (update?.coinSymbol === symbol) task.request();
+		});
+		const resync = snapshotRevision.subscribe(() => {
+			if (document.visibilityState === 'visible') task.request();
+		});
+		task.request();
 		return () => {
-			clearTimeout(timer);
+			unsubscribe();
+			resync();
+			task.stop();
 			controller.abort();
 		};
+	});
+
+	$effect(() => {
+		refreshKey;
+		untrack(() => refresh?.request());
 	});
 
 	let holdersColumns = $derived([
@@ -144,20 +153,29 @@
 	<Card.Header>
 		<div class="flex items-center justify-between gap-2">
 			<Card.Title>Top holders</Card.Title>
-			{#if holdersData?.totalHolders}
-				<Button variant="ghost" size="sm" onclick={() => (modalOpen = true)}>View all ({holdersData.totalHolders})</Button>
+			{#if visibleCount}
+				<Button variant="ghost" size="sm" onclick={() => (modalOpen = true)}>View all ({visibleCount})</Button>
 			{/if}
+		</div>
+		<div class="flex items-center gap-2">
+			<select class="bg-background rounded-md border px-2 py-1 text-xs" aria-label="Filter holders" bind:value={actor}>
+				<option value="all">All holders</option>
+				<option value="player">Players</option>
+				<option value="bot">Bots</option>
+			</select>
+			{#if holdersData}<span class="text-muted-foreground text-xs">{holdersData.botHolders} bot holders</span>{/if}
 		</div>
 	</Card.Header>
 	<Card.Content class="relative">
 		{#if loading}
             <HoldersSkeleton />
 		{:else if !holdersData}
-			<p class="text-muted-foreground py-4 text-center text-sm">Holder data unavailable</p>
+			<p class="text-muted-foreground py-2 text-center text-sm">Holder data unavailable</p>
+			<Button size="sm" variant="ghost" onclick={() => refresh?.request()}><RefreshCw class="size-4" /> Retry</Button>
 		{:else if holdersData.holders.length === 0}
 			<div class="py-4 text-center">
 				<HugeiconsIcon icon={UserGroupIcon} class="text-muted-foreground mx-auto mb-2 h-8 w-8" />
-				<p class="text-muted-foreground text-sm">No one currently holds this coin.</p>
+				<p class="text-muted-foreground text-sm">{actor === 'bot' ? 'No bots hold this coin yet.' : actor === 'player' ? 'No players hold this coin yet.' : 'No one currently holds this coin.'}</p>
 				{#if holdersData.poolInfo.coinAmount > 0 && holdersData.poolInfo.baseCurrencyAmount > 0}
 					<p class="text-muted-foreground mt-1 text-xs">The liquidity pool has tokens available to buy.</p>
 				{/if}
@@ -166,7 +184,7 @@
 			<div class="space-y-3">
 				{#each holdersData.holders.slice(0, 3) as holder}
 					<div class="flex items-center gap-2">
-						<a href={`/user/${encodeURIComponent(holder.username)}`}
+						<a href={`/user/${encodeURIComponent(holder.username)}`} data-user-preview={holder.userId}
 							class="flex min-w-0 flex-1 items-center gap-3 hover:underline"
 						>
 							<Avatar.Root class="h-8 w-8 flex-shrink-0">
@@ -181,7 +199,7 @@
 							<div class="min-w-0 flex-1">
 								<div class="flex items-center gap-1.5">
 									<p class="truncate text-sm font-medium">{holder.name || 'Anonymous'}</p>
-									{#if holder.isBot}<Badge variant="outline" class="shrink-0 text-[10px]">Bot</Badge>{/if}
+									{#if holder.isBot}<Badge variant="outline" class="shrink-0 text-[10px]"><Bot class="size-3" /> Bot</Badge>{/if}
 								</div>
 								<p class="text-muted-foreground truncate text-xs">
 									@{holder.username}
@@ -221,12 +239,12 @@
 				<HugeiconsIcon icon={UserGroupIcon} class="h-5 w-5" />
 				Top Holders (*{holdersData?.coinSymbol})
 			</Dialog.Title>
-			<Dialog.Description>This list is limited to the top 50 holders.</Dialog.Description>
+			<Dialog.Description>Top 50 {actor === 'bot' ? 'bots' : actor === 'player' ? 'players' : 'holders'} by quantity.</Dialog.Description>
 		</Dialog.Header>
 
 		<div class="min-h-0 flex-1">
 			{#if holdersData && holdersData.holders.length > 0}
-				<ScrollArea class="h-[600px] rounded-md border">
+				<ScrollArea class="h-[min(60vh,600px)] rounded-md border">
 					<div class="bg-card p-2">
 						<DataTable
 							columns={holdersColumns}

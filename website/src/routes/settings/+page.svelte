@@ -1,4 +1,13 @@
 <script lang="ts">
+	import { Bell, Settings2, Shield, UserRound, Volume2 } from 'lucide-svelte';
+
+	const sections = [
+		{ id: 'profile', label: 'Profile', Icon: UserRound },
+		{ id: 'audio', label: 'Audio', Icon: Volume2 },
+		{ id: 'notifications', label: 'Notifications', Icon: Bell },
+		{ id: 'privacy', label: 'Privacy & data', Icon: Shield }
+	] as const;
+	let section = $state<(typeof sections)[number]['id']>('profile');
 	import { invalidateAll } from '$app/navigation';
 	import { browser } from '$app/environment';
 	import { getPublicUrl, debounce } from '$lib/utils';
@@ -18,7 +27,6 @@
 		VolumeMute01Icon,
 		Download01Icon,
 		Delete01Icon,
-		Notification03Icon,
 		ArrowLeft01Icon,
 		ArrowRight01Icon
 	} from '@hugeicons/core-free-icons';
@@ -369,8 +377,11 @@
 	keywords="game account settings, profile settings game, privacy settings, audio settings game"
 />
 
-<div class="container mx-auto max-w-2xl py-6 sm:px-6">
-	<h1 class="mb-6 text-2xl font-bold">Settings</h1>
+<div class="container mx-auto max-w-5xl space-y-5 py-6 sm:px-6">
+	<header class="bg-card flex items-center gap-3 rounded-xl border p-5">
+		<div class="bg-primary/10 text-primary rounded-lg p-2.5"><Settings2 class="size-6" /></div>
+		<div><h1 class="text-2xl font-bold">Account settings</h1><p class="text-muted-foreground text-sm">Manage your profile, preferences, and privacy.</p></div>
+	</header>
 
 	{#if !$USER_DATA}
 	<div class="flex h-96 items-center justify-center">
@@ -382,7 +393,17 @@
 		</div>
 	</div>
 {:else}
-	<div class="space-y-6">
+	<div class="grid gap-4 md:grid-cols-[12rem_minmax(0,1fr)]">
+		<nav aria-label="Account settings sections" class="bg-card flex h-fit flex-wrap gap-1 rounded-xl border p-1.5 md:flex-col">
+			{#each sections as item (item.id)}
+				<button type="button" aria-pressed={section === item.id} onclick={() => (section = item.id)}
+					class="flex items-center gap-2 rounded-md px-3 py-2 text-left text-sm font-medium {section === item.id ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}">
+					<item.Icon class="size-4" /> {item.label}
+				</button>
+			{/each}
+		</nav>
+		<div class="min-w-0 space-y-4">
+		{#if section === 'profile'}
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Profile Settings</Card.Title>
@@ -390,13 +411,7 @@
 			</Card.Header>
 			<Card.Content>
 				<div class="mb-6 flex items-center gap-4">
-					<div
-						class="group relative shrink-0 cursor-pointer"
-						role="button"
-						tabindex="0"
-						onclick={handleAvatarClick}
-						onkeydown={(e) => e.key === 'Enter' && handleAvatarClick()}
-					>
+					<button type="button" aria-label="Change profile picture" class="group relative shrink-0 cursor-pointer rounded-full" onclick={handleAvatarClick}>
 						<Avatar.Root class="size-20">
 							<Avatar.Image src={currentAvatarUrl} alt={name} />
 							<Avatar.Fallback>?</Avatar.Fallback>
@@ -406,7 +421,7 @@
 						>
 							<span class="text-xs text-white">Change</span>
 						</div>
-					</div>
+					</button>
 					<div class="min-w-0">
 						<h3 class="break-words text-lg font-semibold">{name}</h3>
 						<p class="text-muted-foreground truncate text-sm">@{username}</p>
@@ -482,7 +497,7 @@
 				</form>
 			</Card.Content>
 		</Card.Root>
-
+		{:else if section === 'audio'}
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Audio Settings</Card.Title>
@@ -531,7 +546,7 @@
 				</div>
 			</Card.Content>
 		</Card.Root>
-
+		{:else if section === 'notifications'}
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Notification Settings</Card.Title>
@@ -549,7 +564,7 @@
 				</div>
 			</Card.Content>
 		</Card.Root>
-
+		{:else}
 		<Card.Root>
 			<Card.Header>
 				<Card.Title>Blocked Users</Card.Title>
@@ -671,6 +686,8 @@
 				</div>
 			</Card.Content>
 		</Card.Root>
+		{/if}
+		</div>
 	</div>
 	{/if}
 </div>

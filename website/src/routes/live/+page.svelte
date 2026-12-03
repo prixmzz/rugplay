@@ -10,7 +10,8 @@
 		TradeDownIcon,
 		Clock01Icon
 	} from '@hugeicons/core-free-icons';
-	import { allTradesStore, isLoadingTrades, loadInitialTrades } from '$lib/stores/websocket';
+	import { allTradesStore, botTradesStore, playerTradesStore, isConnectedStore, isLoadingTrades, observeTradeFeed } from '$lib/stores/websocket';
+	import { Bot, Radio } from 'lucide-svelte';
 	import { goto } from '$app/navigation';
 	import { formatQuantity, formatRelativeTime, formatValue, getPublicUrl } from '$lib/utils';
 	import CoinIcon from '$lib/components/self/CoinIcon.svelte';
@@ -18,6 +19,8 @@
 	import LiveTradeSkeleton from '$lib/components/self/skeletons/LiveTradeSkeleton.svelte';
 	import SEO from '$lib/components/self/SEO.svelte';
 	import { onMount } from 'svelte';
+	let actor = $state<'all' | 'bot' | 'player'>('all');
+	let trades = $derived(actor === 'bot' ? $botTradesStore : actor === 'player' ? $playerTradesStore : $allTradesStore);
 
 	function handleUserClick(username: string) {
 		goto(`/user/${username}`);
@@ -31,9 +34,7 @@
 		}
 	}
 
-	onMount(() => {
-		loadInitialTrades("expanded");
-	})
+	onMount(observeTradeFeed);
 </script>
 
 <SEO 
@@ -64,27 +65,35 @@
 					<HugeiconsIcon icon={Activity01Icon} class="h-5 w-5" />
 					Stream
 				</div>
-				{#if $allTradesStore.length > 0}
+			{#if trades.length > 0}
 					<Badge variant="secondary" class="w-fit sm:ml-auto">
-						{$allTradesStore.length} trade{$allTradesStore.length !== 1 ? 's' : ''}
+					{trades.length} trade{trades.length !== 1 ? 's' : ''}
 					</Badge>
 				{/if}
 			</CardTitle>
 		</CardHeader>
 		<CardContent>
+			<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+				<div class="flex gap-1 rounded-lg border p-1" aria-label="Trade sources">
+					{#each [['all','All trades'],['player','Players'],['bot','Bots']] as [id, label]}
+						<button type="button" class="rounded-md px-3 py-1.5 text-sm {id === actor ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}" aria-pressed={id === actor} onclick={() => actor = id as typeof actor}>{label}</button>
+					{/each}
+				</div>
+				<span class="text-muted-foreground flex items-center gap-1.5 text-xs"><Radio class="size-3.5" /> {$isConnectedStore ? 'Live' : 'Refreshing snapshots'}</span>
+			</div>
 			<div class="space-y-3">
-				{#if $isLoadingTrades}
+				{#if $isLoadingTrades && !trades.length}
 					<LiveTradeSkeleton />
-				{:else if $allTradesStore.length === 0}
+				{:else if trades.length === 0}
 					<div class="flex flex-col items-center justify-center py-12 text-center sm:py-16">
 						<HugeiconsIcon icon={Activity01Icon} class="text-muted-foreground/50 mb-4 h-12 w-12 sm:h-16 sm:w-16" />
-						<h3 class="mb-2 text-base font-semibold sm:text-lg">Waiting for trades...</h3>
+						<h3 class="mb-2 text-base font-semibold sm:text-lg">{actor === 'bot' ? 'No recent bot trades' : 'Waiting for trades...'}</h3>
 						<p class="text-muted-foreground text-sm sm:text-base">
 							All trades will appear here in real-time.
 						</p>
 					</div>
 				{:else}
-					{#each $allTradesStore as trade, index (trade.id ?? `${trade.timestamp}-${index}`)}
+					{#each trades as trade, index (trade.id ?? `${trade.timestamp}-${index}`)}
 						<div
 							class="hover:bg-muted/50 pointer-coarse:active:bg-muted/60 flex flex-col gap-3 rounded-lg border p-3 transition-colors sm:flex-row sm:items-center sm:justify-between sm:p-4"
 						>
@@ -159,7 +168,7 @@
 														>@{trade.username}</span
 													>
 													{#if trade.isBot}
-														<span class="rounded border px-1 py-0.5 text-[9px] leading-none">BOT</span>
+																<Badge variant="outline" class="text-[9px]"><Bot class="size-3" /> Bot</Badge>
 													{/if}
 												</div>
 											</HoverCard.Trigger>

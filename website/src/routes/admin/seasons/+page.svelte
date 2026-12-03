@@ -3,6 +3,8 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import * as Card from '$lib/components/ui/card';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import { CalendarClock } from 'lucide-svelte';
 	import { USER_DATA } from '$lib/stores/user-data';
 	import { toast } from 'svelte-sonner';
 
@@ -12,6 +14,7 @@
 	let backgroundImage = $state('');
 	let loading = $state(false);
 	let saving = $state(false);
+	let editorOpen = $state(false);
 	let loaded = false;
 
 	function formatDate(value: string | Date) {
@@ -52,6 +55,7 @@
 			if (!response.ok) throw new Error(data.error ?? 'Failed to save season settings');
 			upcoming = data.season;
 			fillForm(upcoming);
+			editorOpen = false;
 			toast.success(`Season ${upcoming.number} is scheduled`);
 		} catch (error) {
 			toast.error(error instanceof Error ? error.message : 'Failed to save season settings');
@@ -82,11 +86,6 @@
 	</div>
 {:else}
 	<div class="container mx-auto max-w-3xl space-y-4 py-4 sm:px-4">
-		<div>
-			<h1 class="text-2xl font-bold">Season settings</h1>
-			<p class="text-muted-foreground text-sm">Schedule the next season and choose its cover image.</p>
-		</div>
-
 		{#if current}
 			<Card.Root>
 				<Card.Header class="pb-3">
@@ -98,13 +97,14 @@
 		{/if}
 
 		<Card.Root>
-			<Card.Header>
-				<Card.Title>{upcoming ? `Edit ${upcoming.name}` : 'Schedule next season'}</Card.Title>
-				<Card.Description>
-					Use a site path such as <code>/season2_background.webp</code> or an HTTPS image URL.
-				</Card.Description>
+			<Card.Header class="flex flex-wrap items-center justify-between gap-3">
+				<div><Card.Title>{upcoming?.name ?? 'Next season'}</Card.Title><Card.Description>{upcoming?.startsAt ? `Starts ${formatDate(upcoming.startsAt)}` : 'Set the name and cover of the upcoming season.'}</Card.Description></div>
+				<Button disabled={loading} onclick={() => { fillForm(upcoming); editorOpen = true; }}><CalendarClock class="size-4" /> {upcoming ? 'Edit upcoming season' : 'Schedule next season'}</Button>
 			</Card.Header>
-			<Card.Content>
+		</Card.Root>
+		<Dialog.Root bind:open={editorOpen}>
+			<Dialog.Content>
+				<Dialog.Header><Dialog.Title>{upcoming ? `Edit ${upcoming.name}` : 'Schedule next season'}</Dialog.Title><Dialog.Description>Use a site path or HTTPS address for the cover image.</Dialog.Description></Dialog.Header>
 				<form class="space-y-4" onsubmit={(event) => { event.preventDefault(); save(); }}>
 					<div class="space-y-2">
 						<Label for="season-name">Season name</Label>
@@ -114,7 +114,6 @@
 						<Label for="background-image">Background image</Label>
 						<Input
 							id="background-image"
-							type="url"
 							bind:value={backgroundImage}
 							placeholder="/season2_background.webp"
 							disabled={loading || saving}
@@ -128,7 +127,7 @@
 						{saving ? 'Saving…' : upcoming ? 'Save season' : 'Schedule season'}
 					</Button>
 				</form>
-			</Card.Content>
-		</Card.Root>
+			</Dialog.Content>
+		</Dialog.Root>
 	</div>
 {/if}

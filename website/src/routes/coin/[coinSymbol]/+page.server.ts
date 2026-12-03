@@ -1,12 +1,11 @@
 import { error, isHttpError } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
-
-const TIMEFRAMES = ['1m', '5m', '15m', '1h', '4h', '1d'];
+import { isChartTimeframe, type CoinCandle, type CoinVolume } from '$lib/data/coin-chart';
 
 export const load: PageServerLoad = async ({ params, url, fetch, cookies }) => {
     const { coinSymbol } = params;
     const timeframe = [url.searchParams.get('timeframe'), cookies.get('chart_timeframe')]
-        .find((value) => value && TIMEFRAMES.includes(value)) ?? '1m';
+        .find(isChartTimeframe) ?? '1m';
 
     try {
         const response = await fetch(`/api/coin/${encodeURIComponent(coinSymbol)}?timeframe=${timeframe}`);
@@ -23,10 +22,10 @@ export const load: PageServerLoad = async ({ params, url, fetch, cookies }) => {
         return {
             coinSymbol,
             coin: result.coin,
-            chartData: result.candlestickData || [],
-            volumeData: result.volumeData || [],
+            chartData: (result.candlestickData || []) as CoinCandle[],
+            volumeData: (result.volumeData || []) as CoinVolume[],
             timeframe,
-            oldestTimestamp: result.oldestTimestamp || null
+            oldestTimestamp: (result.oldestTimestamp ?? null) as number | null
         };
     } catch (e) {
         if (isHttpError(e)) throw e;

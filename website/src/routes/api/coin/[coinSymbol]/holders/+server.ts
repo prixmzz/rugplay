@@ -2,7 +2,7 @@ import type { RequestEvent } from './$types';
 import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { coin, userPortfolio, user } from '$lib/server/db/schema';
-import { and, asc, eq, desc, gt, sql } from 'drizzle-orm';
+import { and, asc, eq, desc, gt, lt, sql } from 'drizzle-orm';
 import { validateSearchParams } from '$lib/utils/validation';
 import { parseTradeAmount, quoteSwap, tradeAmountNumber } from '$lib/utils/swap';
 
@@ -10,6 +10,7 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
     const coinSymbol = params.coinSymbol?.toUpperCase();
     const validator = validateSearchParams(url.searchParams);
     const limit = validator.getPositiveInt('limit', 50);
+    const actor = url.searchParams.get('actor');
 
     if (!coinSymbol) {
         throw error(400, 'Coin symbol is required');
@@ -37,21 +38,24 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
             throw error(404, 'Coin not found');
         }
 
-        const holders = await db
+        const ownership = and(eq(userPortfolio.coinId, coinData.id), gt(userPortfolio.quantity, '0'), lt(userPortfolio.quantity, 'Infinity'));
+        const [holders, [counts]] = await Promise.all([db
             .select({
                 userId: user.id,
                 username: user.username,
                 name: user.name,
                 image: user.image,
                 isBot: user.isBot,
-                totalHolders: sql<number>`count(*) over ()`.mapWith(Number),
                 quantity: userPortfolio.quantity
             })
             .from(userPortfolio)
             .innerJoin(user, eq(userPortfolio.userId, user.id))
-            .where(and(eq(userPortfolio.coinId, coinData.id), gt(userPortfolio.quantity, '0')))
+            .where(and(ownership, actor === 'bot' ? eq(user.isBot, true) : actor === 'player' ? eq(user.isBot, false) : undefined))
             .orderBy(desc(userPortfolio.quantity), asc(userPortfolio.userId))
-            .limit(limit);
+            .limit(limit),
+            db.select({ all: sql<number>`count(*)`.mapWith(Number), bots: sql<number>`count(*) filter (where ${user.isBot})`.mapWith(Number) })
+                .from(userPortfolio).innerJoin(user, eq(user.id, userPortfolio.userId)).where(ownership)
+        ]);
 
         const totalCirculating = Number(coinData.circulatingSupply);
         const poolCoinAmount = Number(coinData.poolCoinAmount);
@@ -82,7 +86,8 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
 
         return json({
             coinSymbol: coinData.symbol,
-            totalHolders: holders[0]?.totalHolders ?? 0,
+            totalHolders: counts.all,
+            botHolders: counts.bots,
             circulatingSupply: totalCirculating,
             poolInfo: {
                 coinAmount: poolCoinAmount,

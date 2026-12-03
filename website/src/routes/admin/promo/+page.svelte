@@ -3,6 +3,9 @@
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
 	import * as Select from '$lib/components/ui/select';
+	import * as Dialog from '$lib/components/ui/dialog';
+	import { Plus } from 'lucide-svelte';
+	import { toast } from 'svelte-sonner';
 	import {
 		Card,
 		CardContent,
@@ -35,6 +38,8 @@
 	let createSuccess = $state(false);
 	let createMessage = $state('');
 	let hasCreateResult = $state(false);
+	let createOpen = $state(false);
+	let status = $state<'all' | 'active' | 'inactive'>('all');
 
 	const expirationOptions = [
 		{ value: '1h', label: '1 Hour' },
@@ -50,6 +55,7 @@
 	);
 
 	let promoCodes = $state<PromoCode[]>([]);
+	let filteredCodes = $derived(promoCodes.filter(promo => status === 'all' || promo.isActive === (status === 'active')));
 	let isLoading = $state(true);
 	async function loadPromoCodes() {
 		try {
@@ -99,6 +105,8 @@
 			hasCreateResult = true;
 
 			if (response.ok) {
+				createOpen = false;
+				toast.success(createMessage);
 				code = '';
 				rewardAmount = '';
 				maxUses = '';
@@ -140,25 +148,9 @@
 		</div>
 	</div>
 {:else}
-	<div class="container mx-auto space-y-4 py-4 sm:px-4">
-		<div class="flex items-center gap-2">
-			<HugeiconsIcon icon={Ticket01Icon} class="h-5 w-5" />
-			<h1 class="text-2xl font-bold">Promo Codes</h1>
-		</div>
-
-		<div class="grid gap-4 lg:grid-cols-2">
-			<!-- Create Promo Code Form -->
-			<Card>
-				<CardHeader class="pb-3">
-					<CardTitle class="flex items-center gap-2 text-lg">
-						<HugeiconsIcon icon={Add01Icon} class="h-4 w-4" />
-						Create
-					</CardTitle>
-					<CardDescription class="text-sm">
-						Draft a new promo code for users to redeem.
-					</CardDescription>
-				</CardHeader>
-				<CardContent>
+		<Dialog.Root bind:open={createOpen}>
+			<Dialog.Content>
+				<Dialog.Header><Dialog.Title>Create promo code</Dialog.Title><Dialog.Description>Choose a cash reward, usage limit, and optional expiry.</Dialog.Description></Dialog.Header>
 					<form onsubmit={handleSubmit} class="space-y-3">
 						<div class="grid gap-3 sm:grid-cols-2">
 							<div class="space-y-1">
@@ -255,17 +247,18 @@
 							{/if}
 						</Button>
 					</form>
-				</CardContent>
-			</Card>
+			</Dialog.Content>
+		</Dialog.Root>
 
 			<!-- Existing Promo Codes -->
 			<Card>
-				<CardHeader class="pb-3">
-					<CardTitle class="text-lg">Active</CardTitle>
-					<CardDescription class="text-sm">Manage existing promo codes.</CardDescription>
+				<CardHeader class="flex flex-wrap items-start justify-between gap-3 pb-3">
+					<div><CardTitle class="text-lg">Promo code catalog</CardTitle><CardDescription>Review rewards, redemptions, and expiry dates.</CardDescription></div>
+					<Button size="sm" onclick={() => { hasCreateResult = false; createOpen = true; }}><Plus class="size-4" /> New code</Button>
 				</CardHeader>
 				<CardContent>
-					<div class="space-y-3">
+					<select aria-label="Filter promo codes" bind:value={status} class="bg-background mb-4 rounded-md border p-2 text-sm"><option value="all">All codes</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
+					<div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
 						{#if isLoading}
 							{#each Array(3) as _}
 								<div class="space-y-2 rounded-lg border p-3">
@@ -279,13 +272,13 @@
 									</div>
 								</div>
 							{/each}
-						{:else if promoCodes.length === 0}
+						{:else if filteredCodes.length === 0}
 							<div class="text-muted-foreground py-6 text-center">
 								<HugeiconsIcon icon={Ticket01Icon} class="mx-auto mb-2 h-8 w-8 opacity-50" />
-								<p class="text-sm">No codes created yet.</p>
+								<p class="text-sm">No matching codes.</p>
 							</div>
 						{:else}
-							{#each promoCodes as promo (promo.id)}
+							{#each filteredCodes as promo (promo.id)}
 								<div class="space-y-2 rounded-lg border p-3">
 									<div class="flex items-center justify-between">
 										<code class="bg-muted rounded px-2 py-1 font-mono text-sm font-semibold">
@@ -324,6 +317,4 @@
 					</div>
 				</CardContent>
 			</Card>
-		</div>
-	</div>
 {/if}

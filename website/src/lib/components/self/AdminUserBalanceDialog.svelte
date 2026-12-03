@@ -62,7 +62,7 @@
 		<Dialog.Header>
 			<Dialog.Title>Manage @{username}</Dialog.Title>
 			<Dialog.Description>
-				Current balance: {balance.toLocaleString(undefined, { maximumFractionDigits: 8 })} BUSS.
+				Current balance: ${balance.toLocaleString(undefined, { maximumFractionDigits: 8 })}.
 			</Dialog.Description>
 		</Dialog.Header>
 		<form
@@ -89,7 +89,7 @@
 				</Button>
 			</div>
 			<div class="space-y-2">
-				<label for="admin-balance-amount" class="text-sm font-medium">Amount (BUSS)</label>
+				<label for="admin-balance-amount" class="text-sm font-medium">Amount ($)</label>
 				<Input
 					id="admin-balance-amount"
 					type="text"

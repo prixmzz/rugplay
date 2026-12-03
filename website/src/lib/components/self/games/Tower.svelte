@@ -249,12 +249,13 @@
 					<p class="text-2xl font-bold">{formatValue(balance)}</p>
 				</div>
 
-				<div>
-					<label class="mb-2 block text-sm font-medium">Difficulty</label>
+				<fieldset class="min-w-0">
+					<legend class="mb-2 text-sm font-medium">Difficulty</legend>
 					<div class="grid grid-cols-3 gap-2">
 						{#each (['easy', 'medium', 'hard'] as TowerDifficulty[]) as d}
 							<Button
 								variant={difficulty === d ? 'default' : 'outline'}
+								aria-pressed={difficulty === d}
 								size="sm"
 								onclick={() => (difficulty = d)}
 								disabled={playing}
@@ -267,7 +268,7 @@
 						{twr_difficulty_config[difficulty].tiles - twr_difficulty_config[difficulty].bombs} safe /
 						{twr_difficulty_config[difficulty].tiles} tiles per floor
 					</p>
-				</div>
+				</fieldset>
 
 				<div>
 					<label for="tower-bet" class="mb-2 block text-sm font-medium">Bet Amount</label>
@@ -334,30 +335,6 @@
 </Card>
 
 <style>
-	.win-banner {
-		text-align: center;
-		font-weight: 700;
-		font-size: 13px;
-		padding: 6px 10px;
-		border-radius: calc(var(--radius) - 2px);
-		background: rgba(34, 197, 94, 0.15);
-		border: 1px solid rgba(34, 197, 94, 0.4);
-		color: rgb(34, 197, 94);
-		animation: fade-in 0.3s ease;
-	}
-
-	.lose-banner {
-		text-align: center;
-		font-weight: 700;
-		font-size: 13px;
-		padding: 6px 10px;
-		border-radius: calc(var(--radius) - 2px);
-		background: rgba(239, 68, 68, 0.12);
-		border: 1px solid rgba(239, 68, 68, 0.35);
-		color: rgb(239, 68, 68);
-		animation: fade-in 0.3s ease;
-	}
-
 	.tower-floor {
 		display: flex;
 		align-items: center;
@@ -429,10 +406,5 @@
 		40% { transform: translateX(4px); }
 		60% { transform: translateX(-3px); }
 		80% { transform: translateX(3px); }
-	}
-
-	@keyframes fade-in {
-		from { opacity: 0; transform: translateY(-4px); }
-		to { opacity: 1; transform: translateY(0); }
 	}
 </style>

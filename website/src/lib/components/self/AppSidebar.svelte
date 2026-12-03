@@ -8,13 +8,7 @@
 	import {
 		Moon01Icon,
 		Sun01Icon,
-		Home03Icon,
-		Store01Icon,
-		Briefcase01Icon,
-		Coins02Icon,
 		Logout01Icon,
-		Wallet01Icon,
-		ChampionIcon,
 		Activity01Icon,
 		TradeUpIcon,
 		TradeDownIcon,
@@ -22,21 +16,11 @@
 		Settings01Icon,
 		GiftIcon,
 		Shield01Icon,
-		Ticket01Icon,
-		PiggyBankIcon,
-		Analytics01Icon,
 		JusticeScale01Icon,
 		ShieldUserIcon,
-		LegalHammerIcon,
 		BookOpen01Icon,
-		InformationCircleIcon,
-		Notification01Icon,
 		CrownIcon,
 		Key01Icon,
-		Joystick04Icon,
-		ShoppingBasket01Icon,
-		GemIcon,
-		Award05Icon,
 		ArrowDown01Icon
 	} from '@hugeicons/core-free-icons';
 	import { mode, setMode } from 'mode-watcher';
@@ -52,7 +36,8 @@
 	import { formatValue, getPublicUrl } from '$lib/utils';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { liveTradesStore, isLoadingTrades } from '$lib/stores/websocket';
+	import { liveTradesStore, isLoadingTrades, observeRealtime } from '$lib/stores/websocket';
+	import { Activity, ArrowDownLeft, ArrowUpRight, Bell, Bot, BriefcaseBusiness, Coins, Gamepad2, Gem, House, Info, Landmark, LayoutGrid, PackagePlus, PiggyBank, ShoppingBag, Store, Trophy, Wallet } from 'lucide-svelte';
 	import { onMount } from 'svelte';
 	import { UNREAD_COUNT, fetchNotifications } from '$lib/stores/notifications';
 	import { NEW_ACHIEVEMENTS_COUNT } from '$lib/stores/achievements';
@@ -61,23 +46,25 @@
 
 	const data = {
 		navMain: [
-			{ title: 'Home', url: '/', icon: Home03Icon },
-			{ title: 'Market', url: '/market', icon: Store01Icon },
-			{ title: 'Arcade', url: '/arcade', icon: Joystick04Icon },
-			{ title: 'Leaderboard', url: '/leaderboard', icon: ChampionIcon },
-			{ title: 'Shop', url: '/shop', icon: ShoppingBasket01Icon },
-			{ title: 'Achievements', url: '/achievements', icon: Award05Icon },
-			{ title: 'Portfolio', url: '/portfolio', icon: Briefcase01Icon },
-			{ title: 'Earn', url: '/earn', icon: Coins02Icon },
-			{ title: 'Treemap', url: '/treemap', icon: Analytics01Icon },
-			{ title: 'Create coin', url: '/coin/create', icon: Coins02Icon },
-			{ title: 'Notifications', url: '/notifications', icon: Notification01Icon },
-			{ title: 'Info', url: '/info', icon: InformationCircleIcon }
+			{ title: 'Home', url: '/', Icon: House },
+			{ title: 'Market', url: '/market', Icon: Store },
+			{ title: 'Arcade', url: '/arcade', Icon: Gamepad2 },
+			{ title: 'Leaderboard', url: '/leaderboard', Icon: Trophy },
+			{ title: 'Shop', url: '/shop', Icon: ShoppingBag },
+			{ title: 'Achievements', url: '/achievements', Icon: Trophy },
+			{ title: 'Portfolio', url: '/portfolio', Icon: BriefcaseBusiness },
+			{ title: 'Earn', url: '/earn', Icon: PiggyBank },
+			{ title: 'Treemap', url: '/treemap', Icon: LayoutGrid },
+			{ title: 'Create coin', url: '/coin/create', Icon: PackagePlus },
+			{ title: 'Notifications', url: '/notifications', Icon: Bell },
+			{ title: 'Info', url: '/info', Icon: Info }
 		]
 	};
 	type MenuButtonProps = HTMLAttributes<HTMLAnchorElement | HTMLButtonElement>;
 
-	const { setOpenMobile, isMobile } = useSidebar();
+	const sidebar = useSidebar();
+	const { setOpenMobile } = sidebar;
+	let compact = $derived(sidebar.state === 'collapsed' && !sidebar.isMobile);
 	let shouldSignIn = $state(false);
 	let showPromoCode = $state(false);
 	let showUserManual = $state(false);
@@ -96,6 +83,13 @@
 			PORTFOLIO_SUMMARY.set(null);
 			ARCADE_STATS.set(null);
 		}
+		const stopPortfolio = observeRealtime(() => {
+			if ($USER_DATA) return fetchPortfolioSummary();
+		}, { account: true, market: true });
+		const stopGems = observeRealtime(() => {
+			if ($USER_DATA) return fetchGemsBalance();
+		}, { account: true });
+		return () => { stopPortfolio(); stopGems(); };
 	});
 
 	function isNavActive(url: string, pathname: string): boolean {
@@ -110,7 +104,7 @@
 		return pathname === url || pathname.startsWith(`${url}/`);
 	}
 
-	function handleNavClick(title: string) {
+	function handleNavClick() {
 		setOpenMobile(false);
 	}
 
@@ -159,26 +153,6 @@
 		setOpenMobile(false);
 	}
 
-	function handleUserManagementClick() {
-		goto('/admin/users');
-		setOpenMobile(false);
-	}
-
-	function handlePromoCodesClick() {
-		goto('/admin/promo');
-		setOpenMobile(false);
-	}
-
-	function handleSeasonSettingsClick() {
-		goto('/admin/seasons');
-		setOpenMobile(false);
-	}
-
-	function handleBotActivityClick() {
-		goto('/admin/bots');
-		setOpenMobile(false);
-	}
-
 	function handleTermsClick() {
 		goto('/legal/terms');
 		setOpenMobile(false);
@@ -208,7 +182,7 @@
 <SignInConfirmDialog bind:open={shouldSignIn} />
 <PromoCodeDialog bind:open={showPromoCode} />
 <UserManualModal bind:open={showUserManual} />
-<Sidebar.Root collapsible="offcanvas">
+<Sidebar.Root collapsible="icon">
 	<Sidebar.Header>
 		<div class="flex items-center gap-2 px-2 py-2">
 			<img src="/rugplay.svg" class="h-5 w-5" alt="twoblade" />
@@ -221,24 +195,26 @@
 		</div>
 	</Sidebar.Header>
 
-	<Sidebar.Content>
+	<Sidebar.Content class="group-data-[collapsible=icon]:overflow-y-auto group-data-[collapsible=icon]:overflow-x-hidden group-data-[collapsible=icon]:[scrollbar-width:none]">
 		<Sidebar.Group>
 			<Sidebar.GroupContent>
 				<Sidebar.Menu>
 					{#each data.navMain as item}
 						{@const active = isNavActive(item.url, page.url.pathname)}
 						<Sidebar.MenuItem>
-							<Sidebar.MenuButton isActive={active}>
+							<Sidebar.MenuButton isActive={active} tooltipContent={item.title}>
 								{#snippet child({ props }: { props: MenuButtonProps })}
 									<a
+										{...props}
 										href={item.url || '/'}
+										aria-label={item.title}
 										aria-current={active ? 'page' : undefined}
 										data-active={active}
-										onclick={() => handleNavClick(item.title)}
+										onclick={handleNavClick}
 										class={`${props.class} h-7! ${item.title === 'Notifications' && !$USER_DATA ? 'pointer-events-none opacity-50' : ''}`}
 									>
-										<HugeiconsIcon icon={item.icon} />
-										<span>{item.title}</span>
+										<item.Icon />
+										{#if !compact}<span>{item.title}</span>{/if}
 										{#if item.title === 'Notifications' && $UNREAD_COUNT > 0 && $USER_DATA}
 											<Sidebar.MenuBadge class="bg-primary text-primary-foreground">
 												{$UNREAD_COUNT > 99 ? '99+' : $UNREAD_COUNT}
@@ -262,14 +238,8 @@
 		{#if $USER_DATA}
 			<Sidebar.Group>
 				<Sidebar.GroupContent>
-					<div class="px-2 py-1">
-						{#if !$PORTFOLIO_SUMMARY}
-							<div class="space-y-2">
-								<Skeleton class="h-8 w-full rounded" />
-							</div>
-						{:else}
-							<DailyRewards />
-						{/if}
+					<div class={compact ? '' : 'px-2 py-1'}>
+						<DailyRewards {compact} />
 					</div>
 				</Sidebar.GroupContent>
 			</Sidebar.Group>
@@ -277,6 +247,18 @@
 
 		<!-- Live Trades -->
 		<Sidebar.Group>
+			{#if compact}
+				<Sidebar.Menu>
+					<Sidebar.MenuItem><Sidebar.MenuButton tooltipContent="Live trades" aria-label="Live trades" onclick={handleLiveTradesClick}><Activity /></Sidebar.MenuButton></Sidebar.MenuItem>
+					{#each $liveTradesStore as trade, index (trade.id ?? `${trade.timestamp}-${index}`)}
+						<Sidebar.MenuItem>
+							<Sidebar.MenuButton tooltipContent={`${trade.type} *${trade.coinSymbol} · ${formatValue(trade.totalValue, true)} · @${trade.username}`} aria-label={`${trade.type} ${trade.coinSymbol} from ${trade.username}`} data-user-preview={trade.userId || trade.username} onclick={() => handleTradeClick(trade.coinSymbol, trade)}>
+								{#if trade.isBot}<Bot class="text-violet-500" />{:else if trade.type === 'BUY'}<ArrowUpRight class="text-green-500" />{:else}<ArrowDownLeft class="text-red-500" />{/if}
+							</Sidebar.MenuButton>
+						</Sidebar.MenuItem>
+					{/each}
+				</Sidebar.Menu>
+			{:else}
 			<Sidebar.GroupLabel class="flex items-center justify-between">
 				<div class="flex items-center gap-2">
 					<HugeiconsIcon icon={Activity01Icon} class="h-4 w-4" />
@@ -291,7 +273,7 @@
 			</Sidebar.GroupLabel>
 			<Sidebar.GroupContent>
 				<div class="space-y-1 px-2 py-1">
-					{#if $isLoadingTrades}
+					{#if $isLoadingTrades && !$liveTradesStore.length}
 						{#each Array(5) as _, i}
 							<div class="flex items-center gap-2 py-1 text-xs">
 								<div class="flex items-center gap-1">
@@ -312,6 +294,7 @@
 						{#each $liveTradesStore as trade, index (trade.id ?? `${trade.timestamp}-${index}`)}
 							<button
 								onclick={() => handleTradeClick(trade.coinSymbol, trade)}
+								data-user-preview={trade.userId || trade.username}
 								class="hover:bg-muted/50 flex w-full cursor-pointer items-center gap-2 rounded px-1 py-1 text-left text-xs transition-colors"
 							>
 								<div class="flex items-center gap-1">
@@ -368,6 +351,7 @@
 					{/if}
 				</div>
 			</Sidebar.GroupContent>
+			{/if}
 		</Sidebar.Group>
 
 		<!-- Portfolio Summary -->
@@ -375,56 +359,26 @@
 			<Sidebar.Group>
 				<Sidebar.GroupLabel>Portfolio</Sidebar.GroupLabel>
 				<Sidebar.GroupContent>
-					<div class="space-y-2 px-2 py-1">
-						{#if !$PORTFOLIO_SUMMARY}
-							<div class="flex items-center justify-between">
-								<div class="flex items-center gap-2">
-									<Skeleton class="h-4 w-4 rounded" />
-									<Skeleton class="h-4 w-16" />
-								</div>
-								<Skeleton class="h-5 w-16 rounded" />
-							</div>
-							<div class="space-y-1">
-								<div class="flex justify-between">
-									<Skeleton class="h-3 w-8" />
-									<Skeleton class="h-3 w-12" />
-								</div>
-								<div class="flex justify-between">
-									<Skeleton class="h-3 w-10" />
-									<Skeleton class="h-3 w-12" />
-								</div>
-							</div>
-						{:else}
-							<div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-								<div class="flex items-center gap-2">
-									<HugeiconsIcon icon={Wallet01Icon} class="text-muted-foreground h-4 w-4" />
-									<span class="whitespace-nowrap text-sm font-medium">Total Value</span>
-								</div>
-								<Badge variant="secondary" class="font-mono">
-									${formatCurrency($PORTFOLIO_SUMMARY.totalValue)}
-								</Badge>
-							</div>
-							<div class="text-muted-foreground space-y-1 text-xs">
-								<div class="flex justify-between">
-									<span>Cash:</span>
-									<span class="font-mono" style="color: #00ff0d"
-										>${formatCurrency($PORTFOLIO_SUMMARY.baseCurrencyBalance)}</span
-									>
-								</div>
-								<div class="flex justify-between">
-									<span>Coins:</span>
-									<span class="font-mono" style="color: #00ff0d">${formatCurrency($PORTFOLIO_SUMMARY.totalCoinValue)}</span
-									>
-								</div>
-								{#if $GEMS_BALANCE !== null}
-									<div class="flex justify-between">
-										<span>Gems:</span>
-										<span class="font-mono" style="color: #ca00ff"><HugeiconsIcon icon={GemIcon} size={14} strokeWidth={2} style="display: inline; vertical-align: middle; color: #ca00ff" /> {$GEMS_BALANCE.toLocaleString()}</span>
-									</div>
-								{/if}
-							</div>
-						{/if}
-					</div>
+					<Sidebar.Menu class={compact ? '' : 'rounded-lg border bg-background/45 p-1.5'}>
+						{#each [
+							{ label: 'Total value', href: '/portfolio', amount: $PORTFOLIO_SUMMARY?.totalValue, Icon: Landmark, money: true },
+							{ label: 'Spendable cash', href: '/portfolio', amount: $PORTFOLIO_SUMMARY?.baseCurrencyBalance, Icon: Wallet, money: true },
+							{ label: 'Coin holdings', href: '/portfolio', amount: $PORTFOLIO_SUMMARY?.totalCoinValue, Icon: Coins, money: true },
+							{ label: 'Gems', href: '/shop', amount: $GEMS_BALANCE ?? undefined, Icon: Gem, money: false }
+						] as stat (stat.label)}
+							{@const exact = stat.amount === undefined ? 'Loading' : stat.money ? `$${formatCurrency(stat.amount)}` : stat.amount.toLocaleString()}
+							<Sidebar.MenuItem>
+								<Sidebar.MenuButton size="sm" tooltipContent={`${stat.label}: ${exact}`}>
+									{#snippet child({ props })}
+										<a {...props} href={stat.href} title={`${stat.label}: ${exact}`} aria-label={`${stat.label}: ${exact}`} onclick={() => setOpenMobile(false)}>
+											<stat.Icon class="size-4 shrink-0" />
+											{#if !compact}<span class="min-w-0 flex-1 truncate">{stat.label}</span><span class="max-w-[44%] truncate font-mono text-xs font-medium">{stat.amount === undefined ? '—' : stat.money ? formatValue(stat.amount, true) : Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(stat.amount)}</span>{/if}
+										</a>
+									{/snippet}
+								</Sidebar.MenuButton>
+							</Sidebar.MenuItem>
+						{/each}
+					</Sidebar.Menu>
 				</Sidebar.GroupContent>
 			</Sidebar.Group>
 		{/if}
@@ -456,7 +410,7 @@
 						</DropdownMenu.Trigger>
 						<DropdownMenu.Content
 							class="w-(--bits-dropdown-menu-anchor-width) min-w-56 rounded-lg p-2"
-							side={isMobile ? 'bottom' : 'right'}
+							side={sidebar.isMobile ? 'bottom' : 'right'}
 							align="end"
 							sideOffset={4}
 						>
@@ -532,34 +486,6 @@
 									>
 										<HugeiconsIcon icon={Shield01Icon} class="text-primary" />
 										Admin Panel
-									</DropdownMenu.Item>
-									<DropdownMenu.Item
-										onclick={handleUserManagementClick}
-										class="text-primary hover:text-primary!"
-									>
-										<HugeiconsIcon icon={LegalHammerIcon} class="text-primary" />
-										User Management
-									</DropdownMenu.Item>
-									<DropdownMenu.Item
-										onclick={handlePromoCodesClick}
-										class="text-primary hover:text-primary!"
-									>
-										<HugeiconsIcon icon={Ticket01Icon} class="text-primary" />
-										Manage codes
-									</DropdownMenu.Item>
-									<DropdownMenu.Item
-										onclick={handleSeasonSettingsClick}
-										class="text-primary hover:text-primary!"
-									>
-										<HugeiconsIcon icon={ChampionIcon} class="text-primary" />
-										Season settings
-									</DropdownMenu.Item>
-									<DropdownMenu.Item
-										onclick={handleBotActivityClick}
-										class="text-primary hover:text-primary!"
-									>
-										<HugeiconsIcon icon={Activity01Icon} class="text-primary" />
-										Bot activity
 									</DropdownMenu.Item>
 								</DropdownMenu.Group>
 							{/if}

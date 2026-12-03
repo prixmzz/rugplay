@@ -12,9 +12,10 @@ import {
     commentLike,
     promoCodeRedemption,
     promoCode,
-    session
+    session,
+    shopCrateGift
 } from '$lib/server/db/schema';
-import { eq, and, lte } from 'drizzle-orm';
+import { eq, and, lte, or } from 'drizzle-orm';
 
 export async function HEAD({ request }) {
     const authSession = await auth.api.getSession({
@@ -200,6 +201,10 @@ export async function GET({ request }) {
             .from(predictionQuestion)
             .where(eq(predictionQuestion.creatorId, userId));
 
+        const shopGifts = await db.select().from(shopCrateGift).where(or(
+            eq(shopCrateGift.senderId, userId), eq(shopCrateGift.recipientId, userId)
+        ));
+
         // Compile all data
         const exportData = {
             exportInfo: {
@@ -216,7 +221,8 @@ export async function GET({ request }) {
             promoCodeRedemptions: promoRedemptions,
             sessions: sessions,
             createdCoins: createdCoins,
-            createdQuestions: createdQuestions
+            createdQuestions: createdQuestions,
+            shopGifts
         };        // Serialize the data
         const jsonData = JSON.stringify(exportData, null, 2);
         const dataSize = new TextEncoder().encode(jsonData).length;

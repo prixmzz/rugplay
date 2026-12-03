@@ -1,12 +1,13 @@
 import { get, writable } from 'svelte/store';
 import { browser } from '$app/environment';
-import { PUBLIC_WEBSOCKET_URL } from '$env/static/public';
+import { env } from '$env/dynamic/public';
 import { NOTIFICATIONS, UNREAD_COUNT } from './notifications';
 import { NEW_ACHIEVEMENTS_COUNT } from './achievements';
 import { USER_DATA } from './user-data';
 import { toast } from 'svelte-sonner';
 import { goto } from '$app/navigation';
 import { SIDEBAR_TRADE_MIN_VALUE } from '$lib/data/constants';
+import { coalescedRefresh } from '$lib/utils/coalesced-refresh';
 
 export interface LiveTrade {
     id?: number;
@@ -51,8 +52,8 @@ export interface ArcadeActivity {
 }
 
 // Constants
-const WEBSOCKET_URL = PUBLIC_WEBSOCKET_URL;
 const RECONNECT_DELAY = 5000;
+const HEARTBEAT_TIMEOUT = 75_000;
 const MAX_LIVE_TRADES = 5;
 const MAX_ALL_TRADES = 100;
 
@@ -62,10 +63,19 @@ let reconnectTimer: NodeJS.Timeout | null = null;
 let activeCoin: string = '@global';
 let shouldReconnect = false;
 let authVersion = 0;
+let supervisor: ReturnType<typeof setInterval> | undefined;
+let lastMessageAt = 0;
+let lastSnapshotAt = 0;
 
 // Stores
 export const liveTradesStore = writable<LiveTrade[]>([]);
 export const allTradesStore = writable<LiveTrade[]>([]);
+export const botTradesStore = writable<LiveTrade[]>([]);
+export const playerTradesStore = writable<LiveTrade[]>([]);
+export const marketRevision = writable(0);
+export const accountRevision = writable(0);
+export const snapshotRevision = writable(0);
+export const holdersUpdateStore = writable<{ coinSymbol: string } | null>(null);
 export const isConnectedStore = writable<boolean>(false);
 export const isLoadingTrades = writable<boolean>(false);
 export const priceUpdatesStore = writable<Record<string, PriceUpdate>>({});
@@ -124,7 +134,9 @@ function createArcadeActivityStore() {
 
 export const arcadeActivityStore = createArcadeActivityStore();
 
-let hasLoadedInitialTrades = false;
+type TradeMode = 'preview' | 'expanded';
+let expandedViews = 0;
+const tradeRequests = new Map<TradeMode, Promise<void>>();
 
 // Comment callbacks
 const commentSubscriptions = new Map<string, (message: any) => void>();
@@ -132,42 +144,72 @@ const commentSubscriptions = new Map<string, (message: any) => void>();
 // Price update callbacks
 const priceUpdateSubscriptions = new Map<string, (priceUpdate: PriceUpdate) => void>();
 
-export async function loadInitialTrades(mode: 'preview' | 'expanded' = 'preview'): Promise<void> {
+async function recentTrades(params: Record<string, string>): Promise<LiveTrade[]> {
+    const response = await fetch(`/api/trades/recent?${new URLSearchParams(params)}`, {
+        cache: 'no-store', signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) throw new Error('Could not load recent trades');
+    return (await response.json()).trades;
+}
+
+function mergeSidebarTrades(incoming: LiveTrade[]) {
+    liveTradesStore.update(current => {
+        const trades = mergeTrades(current, incoming, MAX_ALL_TRADES);
+        const visible = trades.slice(0, MAX_LIVE_TRADES);
+        const latestBot = trades.find(trade => trade.isBot && Date.now() - trade.timestamp < 60 * 60 * 1000);
+        return latestBot && !visible.some(trade => trade.isBot)
+            ? [...visible.slice(0, MAX_LIVE_TRADES - 1), latestBot]
+            : visible;
+    });
+}
+
+export async function loadInitialTrades(mode: TradeMode = 'preview'): Promise<void> {
     if (!browser) return;
+    const existing = tradeRequests.get(mode);
+    if (existing) return existing;
+    if (!get(mode === 'preview' ? liveTradesStore : allTradesStore).length) isLoadingTrades.set(true);
 
-    if (!hasLoadedInitialTrades) {
-        isLoadingTrades.set(true);
-    }
+    const tasks = mode === 'preview' ? [
+        recentTrades({ limit: String(MAX_LIVE_TRADES), minValue: String(SIDEBAR_TRADE_MIN_VALUE), includeBotSwaps: 'true' }).then(mergeSidebarTrades)
+    ] : [
+        recentTrades({ limit: String(MAX_ALL_TRADES) }).then(trades => allTradesStore.update(current => mergeTrades(current, trades, MAX_ALL_TRADES))),
+        recentTrades({ limit: String(MAX_ALL_TRADES), actor: 'player' }).then(trades => playerTradesStore.update(current => mergeTrades(current, trades, MAX_ALL_TRADES))),
+        recentTrades({ limit: String(MAX_ALL_TRADES), actor: 'bot' }).then(trades => botTradesStore.update(current => mergeTrades(current, trades, MAX_ALL_TRADES)))
+    ];
+    const request = Promise.allSettled(tasks).then(() => {
+        tradeRequests.delete(mode);
+        if (!tradeRequests.size) isLoadingTrades.set(false);
+    });
+    tradeRequests.set(mode, request);
+    await request;
+}
 
-    try {
-        const params = new URLSearchParams();
+export function observeTradeFeed() {
+    expandedViews++;
+    void loadInitialTrades('expanded');
+    return () => { expandedViews--; };
+}
 
-        if (mode === 'preview') {
-            params.set('limit', String(MAX_LIVE_TRADES));
-            params.set('minValue', String(SIDEBAR_TRADE_MIN_VALUE));
-            params.set('includeBotSwaps', 'true');
-        } else {
-            params.set('limit', String(MAX_ALL_TRADES));
-        }
+function refreshSnapshots() {
+    lastSnapshotAt = Date.now();
+    snapshotRevision.update(value => value + 1);
+    void loadInitialTrades('preview');
+    if (expandedViews) void loadInitialTrades('expanded');
+}
 
-        const response = await fetch(`/api/trades/recent?${params.toString()}`);
-
-        if (response.ok) {
-            const { trades } = await response.json();
-
-            if (mode === 'preview') {
-                liveTradesStore.update(current => mergeTrades(current, trades, MAX_LIVE_TRADES));
-            } else {
-                allTradesStore.update(current => mergeTrades(current, trades, MAX_ALL_TRADES));
-            }
-        }
-
-        hasLoadedInitialTrades = true;
-    } catch (error) {
-        console.error('Failed to load initial trades:', error);
-    } finally {
-        isLoadingTrades.set(false);
-    }
+/** Watch live changes and authoritative snapshots while a view is mounted. */
+export function observeRealtime(refresh: () => Promise<unknown> | void, scope: { market?: boolean; account?: boolean } = {}) {
+    const task = coalescedRefresh(refresh, scope.market ? 1800 : 650);
+    const stores = [snapshotRevision, ...(scope.market ? [marketRevision] : []), ...(scope.account ? [accountRevision] : [])];
+    let subscribed = false;
+    const cleanup = stores.map(store => store.subscribe(() => {
+        if (subscribed && document.visibilityState === 'visible') task.request();
+    }));
+    subscribed = true;
+    return () => {
+        task.stop();
+        cleanup.forEach(unsubscribe => unsubscribe());
+    };
 }
 
 function clearReconnectTimer(): void {
@@ -214,9 +256,13 @@ function handleTradeMessage(message: any): void {
     };
 
     if (message.type === 'live-trade') {
-        liveTradesStore.update(trades => mergeTrades(trades, [trade], MAX_LIVE_TRADES));
+        mergeSidebarTrades([trade]);
     } else if (message.type === 'all-trades') {
         allTradesStore.update(trades => mergeTrades(trades, [trade], MAX_ALL_TRADES));
+        const actorStore = trade.isBot ? botTradesStore : playerTradesStore;
+        actorStore.update(trades => mergeTrades(trades, [trade], MAX_ALL_TRADES));
+        if (trade.isBot || trade.totalValue >= SIDEBAR_TRADE_MIN_VALUE) mergeSidebarTrades([trade]);
+        marketRevision.update(value => value + 1);
     }
 }
 
@@ -244,6 +290,8 @@ function handlePriceUpdateMessage(message: any): void {
         updatedAt: message.updatedAt
     };
 
+    const previous = get(priceUpdatesStore)[priceUpdate.coinSymbol];
+    if (previous?.updatedAt && priceUpdate.updatedAt && previous.updatedAt > priceUpdate.updatedAt) return;
     priceUpdatesStore.update(updates => ({
         ...updates,
         [message.coinSymbol]: priceUpdate
@@ -254,6 +302,7 @@ function handlePriceUpdateMessage(message: any): void {
     if (callback) {
         callback(priceUpdate);
     }
+    holdersUpdateStore.set({ coinSymbol: priceUpdate.coinSymbol });
 }
 
 function handleArcadeActivityMessage(message: any): void {
@@ -286,6 +335,26 @@ function handleWebSocketMessage(event: MessageEvent): void {
                 handlePriceUpdateMessage(message);
                 break;
 
+            case 'market_update':
+                marketRevision.update(value => value + 1);
+                break;
+
+            case 'holders_update':
+                holdersUpdateStore.set({ coinSymbol: message.coinSymbol });
+                break;
+
+            case 'stream_status':
+                if (get(isConnectedStore) !== (message.ready === true)) {
+                    isConnectedStore.set(message.ready === true);
+                    refreshSnapshots();
+                    if (message.ready === true) void authenticateUser(get(USER_DATA)?.id);
+                }
+                break;
+
+            case 'account_update':
+                if (String(message.userId) === get(USER_DATA)?.id) accountRevision.update(value => value + 1);
+                break;
+
             case 'arcade_activity':
                 handleArcadeActivityMessage(message);
                 break;
@@ -300,6 +369,8 @@ function handleWebSocketMessage(event: MessageEvent): void {
                 break;
 
             case 'notification':
+                if (!get(USER_DATA) || (message.userId && String(message.userId) !== get(USER_DATA)?.id)) break;
+                accountRevision.update(value => value + 1);
                 const notification = {
                     id: Date.now(),
                     type: message.notificationType,
@@ -348,15 +419,30 @@ function handleWebSocketMessage(event: MessageEvent): void {
     }
 }
 
+function resumeConnection() {
+    if (document.visibilityState !== 'visible') return;
+    if (socket && Date.now() - lastMessageAt > HEARTBEAT_TIMEOUT) socket.close();
+    else if (!isSocketConnected()) connect();
+    refreshSnapshots();
+}
+
 function connect(): void {
     if (!browser) return;
-    shouldReconnect = true;
-
-    if (!WEBSOCKET_URL) {
-        console.error('PUBLIC_WEBSOCKET_URL is not set');
-        void loadInitialTrades();
-        return;
+    if (!shouldReconnect) {
+        shouldReconnect = true;
+        document.addEventListener('visibilitychange', resumeConnection);
+        window.addEventListener('online', resumeConnection);
+        supervisor = setInterval(() => {
+            if (socket && Date.now() - lastMessageAt > HEARTBEAT_TIMEOUT) socket.close();
+            if (document.visibilityState === 'visible' && Date.now() - lastSnapshotAt >= (get(isConnectedStore) ? 45_000 : 12_000)) {
+                refreshSnapshots();
+            }
+        }, 12_000);
+        refreshSnapshots();
     }
+
+    const websocketUrl = env.PUBLIC_WEBSOCKET_URL;
+    if (!websocketUrl) return;
 
     // Don't connect if already connected or connecting
     if (isSocketConnected() || isSocketConnecting()) {
@@ -365,33 +451,43 @@ function connect(): void {
 
     clearReconnectTimer();
 
-    socket = new WebSocket(WEBSOCKET_URL);
+    try {
+        socket = new WebSocket(websocketUrl);
+    } catch (error) {
+        console.error('Invalid WebSocket URL:', error);
+        return;
+    }
     const currentSocket = socket;
+    lastMessageAt = Date.now();
 
     socket.onopen = () => {
-        console.log('WebSocket connected');
-        isConnectedStore.set(true);
+        if (socket !== currentSocket) return;
+        lastMessageAt = Date.now();
         clearReconnectTimer();
         sendMessage({ type: 'set_coin', coinSymbol: activeCoin });
-        void loadInitialTrades();
-        
-        void authenticateUser(get(USER_DATA)?.id?.toString());
+        refreshSnapshots();
     };
 
-    socket.onmessage = handleWebSocketMessage;
+    socket.onmessage = event => {
+        if (socket !== currentSocket) return;
+        lastMessageAt = Date.now();
+        handleWebSocketMessage(event);
+    };
 
     socket.onclose = (event) => {
         if (socket !== currentSocket) return;
         console.log(`WebSocket disconnected. Code: ${event.code}`);
         isConnectedStore.set(false);
         socket = null;
+        refreshSnapshots();
         if (shouldReconnect) scheduleReconnect();
     };
 
     socket.onerror = (error) => {
+        if (socket !== currentSocket) return;
         console.error('WebSocket error:', error);
         isConnectedStore.set(false);
-        void loadInitialTrades();
+        currentSocket.close();
     };
 }
 
@@ -408,6 +504,12 @@ function disconnect(): void {
     shouldReconnect = false;
     authVersion++;
     clearReconnectTimer();
+    clearInterval(supervisor);
+    supervisor = undefined;
+    if (browser) {
+        document.removeEventListener('visibilitychange', resumeConnection);
+        window.removeEventListener('online', resumeConnection);
+    }
 
     if (socket) {
         socket.close();
@@ -478,7 +580,7 @@ async function authenticateUser(userId?: string): Promise<void> {
     currentSocket.send(JSON.stringify({ type: 'set_user' }));
     if (!userId) return;
     try {
-        const response = await fetch('/api/websocket/token', { method: 'POST' });
+        const response = await fetch('/api/websocket/token', { method: 'POST', signal: AbortSignal.timeout(8000) });
         if (!response.ok) return;
         const { token } = await response.json();
         if (version === authVersion && socket === currentSocket && isSocketConnected()) {

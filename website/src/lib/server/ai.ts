@@ -258,7 +258,7 @@ You are evaluating whether a prediction market question is valid and answerable 
 Question: ${quoteUntrusted(question)}
 
 Current Rugplay Market Context:
-- Platform currency: $ (or *BUSS)
+- Platform currency: simulated dollars ($)
 - Total listed coins: ${marketOverview?.marketStats.totalCoins || 0}
 - Total market cap: $${marketOverview?.marketStats.totalMarketCap.toFixed(2) || '0'}
 - 24h trading volume: $${marketOverview?.marketStats.totalVolume24h.toFixed(2) || '0'}
@@ -283,7 +283,7 @@ Also determine:
 - If the question is related to the Rugplay market, and contains what appears to be a coin name, ensure it's properly formatted (e.g. *BTC, *DOGE). Invalid question example: "will BTC reach $100,000 in 1 hour?" (invalid coin format, should be *BTC). 
 - Provide a specific resolution date with time (suggest times between 12:00-20:00 UTC for good global coverage) The current date and time is ${new Date().toISOString()}.
 
-Note: All coins use *SYMBOL format (e.g., *BTC, *DOGE). All trading is simulated with *BUSS currency.
+Note: All coins use *SYMBOL format (e.g., *BTC, *DOGE). All trading uses simulated dollars.
 
 Respond with ONLY a JSON object in exactly this format (all fields required):
 {
@@ -368,7 +368,7 @@ Instructions:
 8. The resolution date has PASSED - you are resolving this question after the deadline
 
 Context about Rugplay:
-- Cryptocurrency trading simulation platform with fake money (*BUSS)
+- Cryptocurrency trading simulation platform with virtual dollars
 - All coins use *SYMBOL format (e.g., *BTC, *DOGE, *SHIB)
 - Features AMM liquidity pools, rug pull mechanics, and real market dynamics
 - Users can create meme coins and trade with simulated currency
@@ -443,7 +443,7 @@ export async function getRugplayData(question?: string): Promise<string> {
 - Market Cap: $${coin.marketCap.toFixed(2)}
 - 24h Change: ${coin.change24h >= 0 ? '+' : ''}${coin.change24h.toFixed(2)}%
 - 24h Volume: $${coin.volume24h.toFixed(2)}
-- Pool: ${coin.poolCoinAmount.toFixed(0)} ${coin.symbol} + $${coin.poolBaseCurrencyAmount.toFixed(2)} *BUSS
+- Pool: ${coin.poolCoinAmount.toFixed(0)} ${coin.symbol} + $${coin.poolBaseCurrencyAmount.toFixed(2)} in simulated cash
 - Listed: ${coin.isListed ? 'Yes' : 'No (Delisted)'}
 - Creator: ${coin.creatorName || 'Unknown'} (@${coin.creatorUsername || 'unknown'})
 - Created: ${coin.createdAt.toISOString()}
@@ -473,7 +473,7 @@ ${marketOverview?.topCoins.map((coin, index) =>
         ).join('\n') || 'No market data available'}
 
 Platform Details:
-- Base Currency: *BUSS (simulated dollars)
+- Base currency: simulated dollars ($)
 - Trading Mechanism: AMM (Automated Market Maker) with liquidity pools
 - Coin Creation: Users can create meme coins with 1B supply
 - Rug Pull Mechanics: Large holders can crash prices by selling

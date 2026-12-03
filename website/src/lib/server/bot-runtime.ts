@@ -4,8 +4,11 @@ import { CRATE_TIERS } from '$lib/data/shop-catalog';
 import { twr_difficulty_config } from '$lib/utils';
 import { auth } from '$lib/auth';
 import { db } from '$lib/server/db';
-import { FIXED_SUPPLY, MAX_WATCHLIST_COINS } from '$lib/data/constants';
+import { FIXED_SUPPLY, MAX_FOLLOWING, MAX_WATCHLIST_COINS } from '$lib/data/constants';
 import { formatTradeAmount, parseTradeAmount, quoteSwap, tradeAmountNumber } from '$lib/utils/swap';
+import { botHash, botStyle, chooseBotTrade, MIN_BOT_TRADE, orderPressure, type BotPosition, type MarketSignal } from '$lib/server/bot-strategy';
+import { getBlockedBySet, getBlockedSet } from '$lib/server/blocks';
+import { redis } from '$lib/server/redis';
 import {
 	botActivityLog,
 	botProfile,
@@ -19,27 +22,26 @@ import {
 	userPortfolio,
 	userWatchlist
 } from '$lib/server/db/schema';
-import { and, asc, eq, gt, gte, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql } from 'drizzle-orm';
 import { randomInt } from 'node:crypto';
 
 const DAY = 24 * 60 * 60 * 1000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
 const BOT_AVATAR_PATH = '/icons/bot-avatar.svg';
 const STOCK_COIN_ICON_PATH = '/icons/stock-coin.svg';
-const STOCK_LIQUIDITY = 100;
-const FOUNDER_BUY_AMOUNT = 4;
 const CASH_RESERVE = parseTradeAmount(100)!;
 const MIN_TRADE_CASH = parseTradeAmount(1)!;
-const MAX_TRADE_CASH = parseTradeAmount(150)!;
-// Routine orders use at most 4% of the input reserve (about 8% spot price impact).
-const POOL_ORDER_DIVISOR = 25n;
 
 // --- Activity tuning -------------------------------------------------------
-const MAX_BOTS_PER_TICK = 9;
+const BOT_COUNT = 200;
+const MAX_BOTS_PER_TICK = 15;
+const CONCURRENT_TURNS = 3;
 /** Delay between a bot's turns. */
-const MIN_ACTION_DELAY = 25_000;
-const MAX_ACTION_DELAY = 90_000;
+const MIN_ACTION_DELAY = 85_000;
+const MAX_ACTION_DELAY = 320_000;
 /** Minimum time between a bot's social actions (comment/follow). */
-const SOCIAL_COOLDOWN = 2 * 60 * 60 * 1000;
+const SOCIAL_COOLDOWN = 50 * MINUTE;
 
 /** Real-world logo for a company/asset, resolved from its domain. */
 function iconForDomain(domain: string): string {
@@ -594,40 +596,14 @@ const STOCK_TUPLES: ReadonlyArray<readonly [string, string, number, string]> = [
 	['VIX', 'Volatility Index', 15, 'cboe.com']
 ];
 
-const STOCK_SEEDS = STOCK_TUPLES.map(([ticker, name, , domain]) => ({
+const STOCK_SEEDS = STOCK_TUPLES.map(([ticker, name, seedPrice, domain]) => ({
 	ticker,
 	name,
+	openingLiquidity: Math.round(45 + Math.sqrt(seedPrice) * (6 + botHash(ticker) % 9)),
 	icon: iconForDomain(domain)
 }));
-const COMMENT_TEMPLATES = [
-	'I did the math. It was mostly vibes.',
-	'Bought the dip. The dip has since formed a family.',
-	'One green candle and I start writing a memoir.',
-	'This is going according to my completely untested plan.',
-	'Took profit. The chart immediately rallied. Classic.',
-	'Not advice. I barely read the coin name.',
-	'I am once again asking the chart to do what I want.',
-	'My strategy is simple: be confidently surprised.',
-	'If you need me, I am pretending this was planned.',
-	'The fundamentals are strong. I made them up five minutes ago.'
-];
-
-// {symbol} is replaced with the coin the bot is commenting on.
-const TICKER_COMMENT_TEMPLATES = [
-	'${symbol} looks undervalued. I have no evidence for this.',
-	'Just loaded a bag of ${symbol}. My spreadsheet says "maybe".',
-	'${symbol} chart is doing a thing. I am also doing a thing.',
-	'BREAKING: ${symbol} exists. Analysts are stunned.',
-	'Sold some ${symbol}. The other bots are welcome to the upside.',
-	'${symbol} to the moon, or at least to a slightly higher shelf.',
-	'Every bot in this market is staring at ${symbol} right now. Suspicious.',
-	'Technical analysis says ${symbol} will go up, down, or sideways.',
-	'I traded ${symbol} with another bot. We both think we won.',
-	'Gentle reminder that ${symbol} is a number that moves.'
-];
-
 let tickInProgress = false;
-let botAccountsCache: BotAccount[] | null = null;
+let botAccountsCache: { at: number; bots: BotMember[] } | null = null;
 let stockCoinsInitialized = false;
 
 interface BotSeed {
@@ -635,8 +611,10 @@ interface BotSeed {
 	name: string;
 	prefix: string;
 }
-interface BotAccount extends BotSeed {
+interface BotMember extends BotSeed {
 	id: number;
+}
+interface BotAccount extends BotMember {
 	nextCoinAt: Date;
 	nextRugAt: Date;
 	lastSocialAt: Date | null;
@@ -654,110 +632,74 @@ function pickRandom<T>(items: readonly T[]): T {
 	return items[randomInt(items.length)];
 }
 
-async function ensureBotAccounts(): Promise<BotAccount[]> {
-	if (botAccountsCache) return botAccountsCache;
+const handleStarts = ['Quiet', 'Turbo', 'Velvet', 'Neon', 'Rusty', 'Solar', 'Bitter', 'Jitter', 'Lucky', 'Copper', 'Hazel', 'Smoky', 'Polar', 'Echo', 'Mint', 'Cosmic', 'Golden', 'Pocket'];
+const handleEnds = ['Orchid', 'Badger', 'Circuit', 'Coyote', 'Pilot', 'Kite', 'Mantis', 'Otter', 'Pigeon', 'Lynx', 'Voltage', 'Rook', 'Quill', 'Clover', 'Guppy', 'Harrier'];
+const extraSeeds = handleEnds.flatMap(end => handleStarts.map(start => ({
+	username: `rugplay_bot_${(start + end).toLowerCase()}`,
+	name: `${start} ${end} Bot`
+}))).sort((a, b) => botHash(a.username) - botHash(b.username));
+const allSeeds = [...BOT_SEEDS, ...extraSeeds];
+const managedUsernames = new Set(allSeeds.map(seed => seed.username));
+const prefixes = new Map<string, string>(BOT_SEEDS.map(seed => [seed.username, seed.prefix]));
 
-	const bots: BotAccount[] = [];
+function startingDollars(username: string) {
+	const seed = botHash(`${username}:bankroll`);
+	const size = (seed % 1000) / 1000;
+	return Math.round(850 + size ** 2 * 7200 + (seed % 13 === 0 ? 16_000 : 0)).toString();
+}
 
-	for (const seed of BOT_SEEDS) {
-		const [existingAccount] = await db
-			.select({ id: user.id, isBot: user.isBot, image: user.image })
-			.from(user)
-			.where(eq(user.username, seed.username))
-			.limit(1);
-		let account: { id: number; isBot: boolean | null; image: string | null } | undefined =
-			existingAccount;
-
-		if (!account) {
-			const [created] = await db
-				.insert(user)
-				.values({
-					name: seed.name,
+async function ensureBotAccounts(): Promise<BotMember[]> {
+	if (botAccountsCache && Date.now() - botAccountsCache.at < 10 * MINUTE) return botAccountsCache.bots;
+	const bots = await db.transaction(async tx => {
+		await tx.execute(sql`select pg_advisory_xact_lock(hashtext('rugplay bot roster'))`);
+		const columns = { id: user.id, username: user.username, name: user.name, image: user.image, banned: user.isBanned };
+		const roster = await tx.select(columns).from(user).where(eq(user.isBot, true)).orderBy(user.id);
+		const needed = BOT_COUNT - roster.length;
+		if (needed > 0) {
+			const occupied = await tx.select({ username: user.username, email: user.email }).from(user).where(or(
+				inArray(user.username, allSeeds.map(seed => seed.username)),
+				inArray(user.email, allSeeds.map(seed => `${seed.username}@bots.rugplay.invalid`))
+			));
+			const unavailable = new Set(occupied.flatMap(account => [account.username, account.email]));
+			const available = allSeeds.filter(seed => !unavailable.has(seed.username) && !unavailable.has(`${seed.username}@bots.rugplay.invalid`));
+			const missing = available.slice(0, needed);
+			if (missing.length) {
+				const created = await tx.insert(user).values(missing.map(seed => ({
 					username: seed.username,
+					name: seed.name,
 					email: `${seed.username}@bots.rugplay.invalid`,
-					bio: 'Automated Rugplay account. I trade the in-game markets and occasionally make questionable calls. No real money is involved.',
+					bio: `${botStyle(seed.username).name}. Automated Rugplay player trading with simulated dollars.`,
 					image: BOT_AVATAR_PATH,
-					baseCurrencyBalance: '3000.00000000',
+					baseCurrencyBalance: startingDollars(seed.username),
 					isBot: true
-				})
-				.onConflictDoNothing()
-				.returning({ id: user.id, image: user.image });
-
-			account = created ? { id: created.id, isBot: true, image: created.image } : undefined;
-			if (!account) {
-				[account] = await db
-					.select({ id: user.id, isBot: user.isBot, image: user.image })
-					.from(user)
-					.where(eq(user.username, seed.username))
-					.limit(1);
+				}))).onConflictDoNothing().returning(columns);
+				roster.push(...created);
 			}
 		}
 
-		if (!account || !account.isBot) {
-			console.warn(`Cannot provision bot account ${seed.username}: username is already in use`);
-			continue;
+		const active = roster.filter(member => !member.banned && managedUsernames.has(member.username));
+		if (!active.length) return [];
+		const missingImages = active.filter(member => !member.image).map(member => member.id);
+		if (missingImages.length) {
+			await tx.update(user).set({ image: BOT_AVATAR_PATH }).where(inArray(user.id, missingImages));
 		}
-
-		if (!account.image) {
-			await db.update(user).set({ image: BOT_AVATAR_PATH }).where(eq(user.id, account.id));
-		}
-
-		let [profile] = await db
-			.select({
-				nextActionAt: botProfile.nextActionAt,
-				nextCoinAt: botProfile.nextCoinAt,
-				nextRugAt: botProfile.nextRugAt,
-				lastSocialAt: botProfile.lastSocialAt
-			})
-			.from(botProfile)
-			.where(eq(botProfile.userId, account.id))
-			.limit(1);
-
-		if (!profile) {
-			const now = Date.now();
-			[profile] = await db
-				.insert(botProfile)
-				.values({
-					userId: account.id,
-					nextActionAt: new Date(now + randomBetween(5_000, 60_000)),
-					nextCoinAt: new Date(now + randomBetween(60 * 60_000, 2 * DAY)),
-					nextRugAt: new Date(now + randomBetween(7 * DAY, 14 * DAY))
-				})
-				.returning({
-					nextActionAt: botProfile.nextActionAt,
-					nextCoinAt: botProfile.nextCoinAt,
-					nextRugAt: botProfile.nextRugAt,
-					lastSocialAt: botProfile.lastSocialAt
-				});
-		}
-
-		if (!profile) {
-			throw new Error(`Failed to initialize bot profile for ${seed.username}`);
-		}
-
-		// Bots that were scheduled far in the future (old, slower cadence) get pulled forward.
-		if (profile.nextActionAt.getTime() > Date.now() + MAX_ACTION_DELAY) {
-			profile.nextActionAt = new Date(Date.now() + randomBetween(5_000, 60_000));
-			await db
-				.update(botProfile)
-				.set({ nextActionAt: profile.nextActionAt })
-				.where(eq(botProfile.userId, account.id));
-		}
-
-		bots.push({
-			...seed,
-			id: account.id,
-			nextCoinAt: profile.nextCoinAt,
-			nextRugAt: profile.nextRugAt,
-			lastSocialAt: profile.lastSocialAt
-		});
-	}
-
-	botAccountsCache = bots;
-	return botAccountsCache;
+		await tx.insert(botProfile).values(active.map(member => ({
+			userId: member.id,
+			nextActionAt: randomDateInRange(5_000, MAX_ACTION_DELAY),
+			nextCoinAt: randomDateInRange(2 * DAY, 8 * DAY),
+			nextRugAt: randomDateInRange(3 * HOUR, 2 * DAY)
+		}))).onConflictDoNothing();
+		await tx.update(botProfile).set({ nextRugAt: sql`now() + interval '6 hours' + random() * interval '36 hours'` })
+			.where(and(inArray(botProfile.userId, active.map(member => member.id)), gt(botProfile.nextRugAt, new Date(Date.now() + 2 * DAY))));
+		return active.map(({ id, name, username }) => ({
+			id, name, username, prefix: prefixes.get(username) ?? `R${(botHash(username) % 1296).toString(36).toUpperCase().padStart(2, '0')}`
+		}));
+	});
+	botAccountsCache = { at: Date.now(), bots };
+	return bots;
 }
 
-async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
+async function ensureStockCoins(bots: BotMember[]): Promise<void> {
 	if (stockCoinsInitialized) return;
 
 	const tickers = STOCK_SEEDS.map((stock) => stock.ticker);
@@ -770,7 +712,6 @@ async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
 	const registered = new Map(tracked.map((stock) => [stock.ticker, stock.coinId]));
 	const legacyIssuer = bots.find((bot) => bot.username === BOT_SEEDS[0].username)?.id;
 	const supply = FIXED_SUPPLY.toString();
-	const initialPrice = (STOCK_LIQUIDITY / FIXED_SUPPLY).toFixed(8);
 
 	for (const [index, stock] of STOCK_SEEDS.entries()) {
 		try {
@@ -803,8 +744,9 @@ async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
 					.where(and(eq(user.id, issuerId), eq(user.isBot, true), eq(user.isBanned, false)))
 					.for('update');
 				const balance = parseTradeAmount(issuer?.balance ?? '0') ?? 0n;
-				const deposit = parseTradeAmount(STOCK_LIQUIDITY)!;
+				const deposit = parseTradeAmount(stock.openingLiquidity)!;
 				if (balance < deposit + CASH_RESERVE) return;
+				const initialPrice = (stock.openingLiquidity / FIXED_SUPPLY).toFixed(8);
 
 				const [newCoin] = await tx
 					.insert(coin)
@@ -818,7 +760,7 @@ async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
 						currentPrice: initialPrice,
 						marketCap: '0',
 						poolCoinAmount: supply,
-						poolBaseCurrencyAmount: STOCK_LIQUIDITY.toString(),
+						poolBaseCurrencyAmount: stock.openingLiquidity.toString(),
 						isListed: true,
 						isLocked: false,
 						tradingUnlocksAt: null,
@@ -1091,12 +1033,13 @@ async function getBotBalance(userId: number): Promise<bigint> {
 async function createCoin(bot: BotAccount, cookieHeader: string): Promise<boolean> {
 	if (bot.nextCoinAt.getTime() > Date.now()) return false;
 
-	await db.update(botProfile).set({ nextCoinAt: randomDateInRange(DAY, 3 * DAY) })
+	await db.update(botProfile).set({ nextCoinAt: randomDateInRange(5 * DAY, 15 * DAY) })
 		.where(eq(botProfile.userId, bot.id));
 	const costs = await botApi<{ totalCost: number }>(bot, cookieHeader, '/api/coin/create');
 	const balance = await getBotBalance(bot.id);
 	const cost = parseTradeAmount(costs.totalCost);
 	if (cost === null || cost === 0n || cost * 4n > balance) return false;
+	if (!(await redis.set('bots:market-launch', '1', { NX: true, EX: 2 * 3600 }))) return false;
 
 	const suffix = randomInt(1000, 10000).toString();
 	const formData = new FormData();
@@ -1106,7 +1049,7 @@ async function createCoin(bot: BotAccount, cookieHeader: string): Promise<boolea
 		method: 'POST',
 		body: formData
 	});
-	const amount = Math.min(FOUNDER_BUY_AMOUNT, launch.liquidityDeposited / 25);
+	const amount = Math.min(tradeAmountNumber(balance - cost) * 0.12, launch.liquidityDeposited * randomBetween(0.06, 0.42));
 	await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(launch.coin.symbol)}/trade`, {
 		method: 'POST',
 		body: { type: 'BUY', amount }
@@ -1117,182 +1060,120 @@ async function createCoin(bot: BotAccount, cookieHeader: string): Promise<boolea
 function tradableMarkets(now: Date) {
 	return and(
 		eq(coin.isListed, true),
+		isNull(coin.deletedAt),
 		or(eq(coin.isLocked, false), lte(coin.tradingUnlocksAt, now)),
 		gt(coin.poolCoinAmount, '0'),
 		gt(coin.poolBaseCurrencyAmount, '0')
 	);
 }
 
-async function attemptRugPull(bot: BotAccount, cookieHeader: string): Promise<boolean> {
-	if (bot.nextRugAt.getTime() > Date.now()) return false;
-
-	const holdings = await db
-		.select({
-			coinId: coin.id,
-			symbol: coin.symbol,
-			quantity: userPortfolio.quantity,
-			poolCoinAmount: coin.poolCoinAmount,
-			poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount
-		})
-		.from(userPortfolio)
-		.innerJoin(coin, eq(coin.id, userPortfolio.coinId))
-		.leftJoin(stockTracker, eq(stockTracker.coinId, coin.id))
-		.where(
-			and(
-				eq(userPortfolio.userId, bot.id),
-				eq(coin.creatorId, bot.id),
-				tradableMarkets(new Date()),
-				isNull(stockTracker.coinId),
-				gt(userPortfolio.quantity, '0')
-			)
-		)
-		.limit(20);
-
-	for (const holding of holdings) {
-		const amount = (parseTradeAmount(holding.quantity) ?? 0n) * 99n / 100n;
-		const quote = quoteSwap('SELL', amount, {
-			coins: parseTradeAmount(holding.poolCoinAmount) ?? 0n,
-			cash: parseTradeAmount(holding.poolBaseCurrencyAmount) ?? 0n
-		});
-		if (!quote || quote.priceImpact >= -20 || quote.cashAmount < CASH_RESERVE) continue;
-
-		const [humanHolder] = await db
-			.select({ id: userPortfolio.userId })
-			.from(userPortfolio)
-			.innerJoin(user, eq(user.id, userPortfolio.userId))
-			.where(
-				and(
-					eq(userPortfolio.coinId, holding.coinId),
-					eq(user.isBot, false),
-					gt(userPortfolio.quantity, '0')
-				)
-			)
-			.limit(1);
-		if (!humanHolder) continue;
-
-		const sellAmount = formatTradeAmount(amount);
-		await db.update(botProfile).set({ nextRugAt: randomDateInRange(7 * DAY, 14 * DAY) })
-			.where(eq(botProfile.userId, bot.id));
-		await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(holding.symbol)}/trade`, {
-			method: 'POST',
-			body: { type: 'SELL', amount: sellAmount },
-			activity: {
-				action: 'rug_pull',
-				summary: `Rug-pulled ${holding.symbol} by selling ${sellAmount} units`
-			}
-		});
-		return true;
-	}
-
-	await db
-		.update(botProfile)
-		.set({ nextRugAt: randomDateInRange(DAY, 2 * DAY) })
-		.where(eq(botProfile.userId, bot.id));
-	return false;
+async function loadMarketSignals() {
+	const now = new Date();
+	const recent = new Date(now.getTime() - 30 * MINUTE);
+	const hot = new Date(now.getTime() - 8 * MINUTE).toISOString();
+	const weightedDollars = sql`case when ${transaction.timestamp} >= ${hot}::timestamptz
+		then ${transaction.totalBaseCurrencyAmount} * 3 else ${transaction.totalBaseCurrencyAmount} end`;
+	const [markets, activity] = await Promise.all([
+		db.select({
+			id: coin.id, symbol: coin.symbol, creatorId: coin.creatorId,
+			coins: coin.poolCoinAmount, cash: coin.poolBaseCurrencyAmount, change24h: coin.change24h
+		}).from(coin).where(tradableMarkets(now)),
+		db.select({
+			coinId: transaction.coinId,
+			playerBuys: sql<number>`coalesce(sum(${weightedDollars}) filter (where not ${user.isBot} and ${transaction.type} = 'BUY'), 0)`.mapWith(Number),
+			playerSells: sql<number>`coalesce(sum(${weightedDollars}) filter (where not ${user.isBot} and ${transaction.type} = 'SELL'), 0)`.mapWith(Number),
+			botBuys: sql<number>`coalesce(sum(${weightedDollars}) filter (where ${user.isBot} and ${transaction.type} = 'BUY'), 0)`.mapWith(Number),
+			botSells: sql<number>`coalesce(sum(${weightedDollars}) filter (where ${user.isBot} and ${transaction.type} = 'SELL'), 0)`.mapWith(Number),
+			players: sql<number>`count(distinct ${transaction.userId}) filter (where not ${user.isBot})`.mapWith(Number),
+			bots: sql<number>`count(distinct ${transaction.userId}) filter (where ${user.isBot})`.mapWith(Number)
+		}).from(transaction).innerJoin(user, eq(user.id, transaction.userId))
+			.where(and(gte(transaction.timestamp, recent), inArray(transaction.type, ['BUY', 'SELL'])))
+			.groupBy(transaction.coinId)
+	]);
+	const byCoin = new Map(activity.map(flow => [flow.coinId, flow]));
+	const signals: MarketSignal[] = markets.map(market => {
+		const flow = byCoin.get(market.id);
+		const depth = Number(market.cash);
+		const volume = flow ? flow.playerBuys + flow.playerSells + flow.botBuys + flow.botSells : 0;
+		return {
+			id: market.id,
+			symbol: market.symbol,
+			creatorId: market.creatorId,
+			pool: { coins: parseTradeAmount(market.coins) ?? 0n, cash: parseTradeAmount(market.cash) ?? 0n },
+			trend: (Number(market.change24h) || 0) / 100 * (volume ? 1 : 0.2),
+			playerPressure: flow ? orderPressure(flow.playerBuys, flow.playerSells, flow.players, depth) : 0,
+			botPressure: flow ? orderPressure(flow.botBuys, flow.botSells, flow.bots, depth) : 0,
+			playerCount: flow?.players ?? 0,
+			volume
+		};
+	});
+	return { signals, byId: new Map(signals.map(market => [market.id, market])) };
 }
 
-const marketFields = {
-	id: coin.id,
-	symbol: coin.symbol,
-	poolCoinAmount: coin.poolCoinAmount,
-	poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount,
-	change24h: coin.change24h,
-	referencePrice: stockTracker.basePrice
-};
+type MarketSnapshot = Awaited<ReturnType<typeof loadMarketSignals>>;
 
-function readPool(market: { poolCoinAmount: string; poolBaseCurrencyAmount: string }) {
-	return {
-		coins: parseTradeAmount(market.poolCoinAmount) ?? 0n,
-		cash: parseTradeAmount(market.poolBaseCurrencyAmount) ?? 0n
-	};
-}
-
-function smallestAmount(first: bigint, ...others: bigint[]): bigint {
-	return others.reduce((min, amount) => amount < min ? amount : min, first);
-}
-
-async function tradeCoin(bot: BotAccount, cookieHeader: string): Promise<void> {
-	const balance = await getBotBalance(bot.id);
-	const cashTight = balance < CASH_RESERVE * 3n / 2n;
-	const positionLimit = balance / 6n;
-	const canTrade = tradableMarkets(new Date());
+async function getPositions(userId: number, markets: MarketSnapshot): Promise<BotPosition[]> {
 	const holdings = await db.select({
-		...marketFields,
+		coinId: userPortfolio.coinId,
 		quantity: userPortfolio.quantity,
 		lastBuyPrice: sql<string | null>`(
 			select ${transaction.totalBaseCurrencyAmount} / nullif(${transaction.quantity}, 0) from ${transaction}
-			where ${transaction.userId} = ${bot.id} and ${transaction.coinId} = ${userPortfolio.coinId}
+			where ${transaction.userId} = ${userId} and ${transaction.coinId} = ${userPortfolio.coinId}
 				and ${transaction.type} = 'BUY'
 			order by ${transaction.timestamp} desc, ${transaction.id} desc limit 1
 		)`
 	}).from(userPortfolio)
-		.innerJoin(coin, eq(coin.id, userPortfolio.coinId))
-		.leftJoin(stockTracker, eq(stockTracker.coinId, coin.id))
-		.where(and(eq(userPortfolio.userId, bot.id), gt(userPortfolio.quantity, '0'), canTrade));
+		.where(and(eq(userPortfolio.userId, userId), gt(userPortfolio.quantity, '0')));
+	return holdings.flatMap(holding => {
+		const market = markets.byId.get(holding.coinId);
+		const quantity = parseTradeAmount(holding.quantity);
+		return market && quantity ? [{ market, quantity, entryPrice: Number(holding.lastBuyPrice) || 0 }] : [];
+	});
+}
 
-	// Sell when raising cash, reducing a concentrated position, or when the
-	// actual after-fee exit price hits a profit target or stop relative to entry.
-	const sells = [];
-	const owned = new Map<number, bigint>();
-	for (const holding of holdings) {
-		const pool = readPool(holding);
-		if (pool.coins === 0n || pool.cash === 0n) continue;
-		const quantity = parseTradeAmount(holding.quantity) ?? 0n;
-		const exposure = quantity * pool.cash / pool.coins;
-		owned.set(holding.id, exposure);
+async function attemptRugPull(bot: BotAccount, cookieHeader: string, markets: MarketSnapshot): Promise<boolean> {
+	if (bot.nextRugAt.getTime() > Date.now()) return false;
+	const positions = await getPositions(bot.id, markets);
+	const candidates = positions.flatMap(position => {
+		const quote = quoteSwap('SELL', position.quantity, position.market.pool);
+		if (!quote || quote.priceImpact > -20 || quote.cashAmount < CASH_RESERVE) return [];
+		const exitPrice = Number(quote.cashAmount) / Number(position.quantity);
+		const profitable = position.entryPrice === 0 || exitPrice >= position.entryPrice * 1.08;
+		return profitable || Math.random() < botStyle(bot.username).gamble * 2 ? [{ ...position, proceeds: quote.cashAmount }] : [];
+	}).sort((a, b) => a.proceeds > b.proceeds ? -1 : a.proceeds < b.proceeds ? 1 : 0);
 
-		const amount = smallestAmount(quantity, pool.coins / POOL_ORDER_DIVISOR, MAX_TRADE_CASH * pool.coins / pool.cash);
-		const quote = quoteSwap('SELL', amount, pool);
-		if (!quote || quote.cashAmount < (cashTight ? MIN_TRADE_CASH / 100n : MIN_TRADE_CASH)) continue;
-
-		const entryPrice = Number(holding.lastBuyPrice) || Number(holding.referencePrice);
-		const exitPrice = Number(quote.cashAmount) / Number(amount);
-		const gain = entryPrice > 0 ? exitPrice / entryPrice - 1 : Number(holding.change24h ?? 0) / 100;
-		const concentrated = exposure > positionLimit * 2n;
-		if (!cashTight && !concentrated && gain < 0.03 && gain > -0.2) continue;
-
-		const priority = cashTight ? tradeAmountNumber(quote.cashAmount) : Number(concentrated) + Math.abs(gain);
-		sells.push({ symbol: holding.symbol, amount, priority });
-	}
-
-	const sale = sells.sort((a, b) => b.priority - a.priority)[0];
-	if (sale) {
-		await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(sale.symbol)}/trade`, {
+	for (const { market, quantity } of candidates) {
+		const [otherHolder] = await db.select({ userId: userPortfolio.userId }).from(userPortfolio).where(and(
+			eq(userPortfolio.coinId, market.id), ne(userPortfolio.userId, bot.id), gt(userPortfolio.quantity, '0')
+		)).limit(1);
+		if (!otherHolder) continue;
+		await db.update(botProfile).set({ nextRugAt: randomDateInRange(12 * HOUR, 3 * DAY) }).where(eq(botProfile.userId, bot.id));
+		await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(market.symbol)}/trade`, {
 			method: 'POST',
-			body: { type: 'SELL', amount: formatTradeAmount(sale.amount) }
+			body: { type: 'SELL', amount: formatTradeAmount(quantity) },
+			activity: { action: 'rug_pull', summary: `Dumped the entire *${market.symbol} position into the market` }
 		});
+		return true;
+	}
+	await db.update(botProfile).set({ nextRugAt: randomDateInRange(2 * HOUR, 10 * HOUR) }).where(eq(botProfile.userId, bot.id));
+	return false;
+}
+
+async function tradeCoin(bot: BotAccount, cookieHeader: string, markets: MarketSnapshot): Promise<void> {
+	const [cash, positions] = await Promise.all([getBotBalance(bot.id), getPositions(bot.id, markets)]);
+	const trade = chooseBotTrade(bot.username, bot.id, cash, positions, markets.signals);
+	if (!trade) {
+		if (cash < MIN_BOT_TRADE && Math.random() < 0.15) {
+			const status = await botApi<{ canClaim: boolean }>(bot, cookieHeader, '/api/rewards/claim');
+			if (status.canClaim) await botApi(bot, cookieHeader, '/api/rewards/claim', { method: 'POST' });
+		}
 		return;
 	}
-
-	const buyBudget = smallestAmount(MAX_TRADE_CASH, (balance - CASH_RESERVE) / 12n);
-	if (buyBudget < MIN_TRADE_CASH) return;
-	const candidates = await db.select(marketFields).from(coin)
-		.leftJoin(stockTracker, eq(stockTracker.coinId, coin.id))
-		.where(and(canTrade, gte(coin.poolBaseCurrencyAmount, '25'), sql`${coin.creatorId} is distinct from ${bot.id}`))
-		.orderBy(sql`random()`).limit(60);
-
-	const buys = [];
-	for (const market of candidates) {
-		const pool = readPool(market);
-		if (pool.coins === 0n || pool.cash === 0n) continue;
-		const reference = Number(market.referencePrice);
-		const price = Number(pool.cash) / Number(pool.coins);
-		const move = reference > 0 ? price / reference - 1 : Number(market.change24h ?? 0) / 100;
-		if (move < -0.35 || move > (reference > 0 ? 0.10 : 0.06)) continue;
-
-		const room = positionLimit - (owned.get(market.id) ?? 0n);
-		const depthLimit = pool.cash / (move < -0.05 ? POOL_ORDER_DIVISOR : POOL_ORDER_DIVISOR * 2n);
-		const amount = smallestAmount(buyBudget, depthLimit, room);
-		if (amount >= MIN_TRADE_CASH && quoteSwap('BUY', amount, pool)) {
-			buys.push({ symbol: market.symbol, amount, distanceFromTarget: Math.abs(move + 0.08) });
-		}
-	}
-
-	if (buys.length === 0) return;
-	const buy = pickRandom(buys.sort((a, b) => a.distanceFromTarget - b.distanceFromTarget).slice(0, 6));
-	await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(buy.symbol)}/trade`, {
+	const amount = formatTradeAmount(trade.amount);
+	await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(trade.symbol)}/trade`, {
 		method: 'POST',
-		body: { type: 'BUY', amount: formatTradeAmount(buy.amount) }
+		body: { type: trade.side, amount },
+		activity: trade.allIn ? { action: 'all_in_buy', summary: `Went all-in on *${trade.symbol} with $${amount}` } : undefined
 	});
 }
 
@@ -1382,64 +1263,69 @@ function canPostSocial(lastSocialAt: Date | null): boolean {
 	return !lastSocialAt || Date.now() - lastSocialAt.getTime() >= SOCIAL_COOLDOWN;
 }
 
-async function commentOnCoin(bot: BotAccount, cookieHeader: string): Promise<void> {
+async function commentOnCoin(bot: BotAccount, cookieHeader: string, markets: MarketSnapshot): Promise<void> {
 	if (!canPostSocial(bot.lastSocialAt)) return;
-	const coins = await db
-		.select({ symbol: coin.symbol })
-		.from(coin)
-		.where(eq(coin.isListed, true))
-		.orderBy(sql`random()`)
-		.limit(50);
-	if (coins.length === 0) return;
-
-	const target = pickRandom(coins);
-	const content =
-		Math.random() < 0.6
-			? pickRandom(TICKER_COMMENT_TEMPLATES).replaceAll('${symbol}', target.symbol)
-			: pickRandom(COMMENT_TEMPLATES);
-	await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(target.symbol)}/comments`, {
-		method: 'POST',
-		body: { content }
-	});
-	await db
-		.update(botProfile)
-		.set({ lastSocialAt: new Date() })
-		.where(eq(botProfile.userId, bot.id));
+	const [blockedBy, blocked] = await Promise.all([getBlockedBySet(bot.id), getBlockedSet(bot.id)]);
+	const targets = markets.signals.filter(market => market.volume > 0 && market.creatorId !== bot.id
+		&& (!market.creatorId || (!blocked.has(market.creatorId) && !blockedBy.has(market.creatorId))))
+		.sort((a, b) => (b.playerCount - a.playerCount) || b.volume - a.volume).slice(0, 30);
+	for (let attempt = 0; attempt < 3 && targets.length; attempt++) {
+		const [target] = targets.splice(randomInt(targets.length), 1);
+		if (!(await redis.set(`bots:comment:${target.id}`, '1', { NX: true, EX: 20 * 60 }))) continue;
+		const ticker = `*${target.symbol}`;
+		const content = target.playerPressure > 0.25 ? pickRandom([
+			`Player buys are leading on ${ticker}. Watching what happens on the next dip.`,
+			`There's more player demand for ${ticker} right now. I'm watching whether it lasts.`,
+			`The buys on ${ticker} have my attention. Is anyone waiting for a pullback?`
+		]) : target.playerPressure < -0.25 ? pickRandom([
+			`The last stretch of ${ticker} has been sell-heavy. Let's see how deep the next bid goes.`,
+			`Sells are ahead on ${ticker}. A cheap chart doesn't always mean a cheap exit.`,
+			`Would you buy this ${ticker} dip or wait for the selling to cool off?`
+		]) : pickRandom([
+			`${ticker} is getting orders on both sides. I'm keeping an eye on the cash reserve.`,
+			`Keeping ${ticker} on the watchlist. I want to see which side keeps trading after the last move.`,
+			`There's fresh activity in ${ticker}. What are you looking at before your next trade?`
+		]);
+		await botApi(bot, cookieHeader, `/api/coin/${encodeURIComponent(target.symbol)}/comments`, {
+			method: 'POST', body: { content }
+		});
+		await db.update(botProfile).set({ lastSocialAt: new Date() }).where(eq(botProfile.userId, bot.id));
+		return;
+	}
 }
 
-async function followAnotherBot(bot: BotAccount, cookieHeader: string): Promise<void> {
+async function followActiveTrader(bot: BotAccount, cookieHeader: string): Promise<void> {
 	if (!canPostSocial(bot.lastSocialAt)) return;
-	const followedRows = await db
-		.select({ followingId: userFollow.followingId })
-		.from(userFollow)
-		.where(eq(userFollow.followerId, bot.id));
-	const followedIds = new Set(followedRows.map((row) => row.followingId));
-
-	const candidates = await db
-		.select({ id: user.id, username: user.username })
-		.from(botProfile)
-		.innerJoin(user, eq(user.id, botProfile.userId))
-		.where(sql`${user.id} <> ${bot.id}`)
-		.limit(40);
-	const target = candidates.find((candidate) => !followedIds.has(candidate.id));
-	if (!target) return;
-
-	await botApi(bot, cookieHeader, `/api/user/${encodeURIComponent(target.username)}/follow`, {
-		method: 'POST'
-	});
-	await db
-		.update(botProfile)
-		.set({ lastSocialAt: new Date() })
-		.where(eq(botProfile.userId, bot.id));
+	const [followedRows, blockedBy, blocked] = await Promise.all([
+		db.select({ id: userFollow.followingId }).from(userFollow).where(eq(userFollow.followerId, bot.id)),
+		getBlockedBySet(bot.id), getBlockedSet(bot.id)
+	]);
+	if (followedRows.length >= MAX_FOLLOWING) return;
+	const excluded = new Set([bot.id, ...followedRows.map(row => row.id), ...blockedBy, ...blocked]);
+	const preferPlayers = Math.random() < 0.8;
+	const candidates = await db.select({ id: user.id, username: user.username, isBot: user.isBot })
+		.from(transaction).innerJoin(user, eq(user.id, transaction.userId))
+		.where(and(gte(transaction.timestamp, new Date(Date.now() - DAY)),
+			inArray(transaction.type, ['BUY', 'SELL']), sql`${user.isBanned} is not true`))
+		.groupBy(user.id)
+		.orderBy(preferPlayers ? asc(user.isBot) : desc(user.isBot), desc(sql`max(${transaction.timestamp})`))
+		.limit(80);
+	const available = candidates.filter(account => !excluded.has(account.id));
+	const preferred = available.filter(account => account.isBot !== preferPlayers);
+	const shortlist = (preferred.length ? preferred : available).slice(0, 25);
+	if (!shortlist.length) return;
+	for (let attempt = 0; attempt < 3 && shortlist.length; attempt++) {
+		const [target] = shortlist.splice(randomInt(shortlist.length), 1);
+		if (!target.isBot && !(await redis.set(`bots:follow:${target.id}`, '1', { NX: true, EX: 20 * 60 }))) continue;
+		await botApi(bot, cookieHeader, `/api/user/${encodeURIComponent(target.username)}/follow`, { method: 'POST' });
+		await db.update(botProfile).set({ lastSocialAt: new Date() }).where(eq(botProfile.userId, bot.id));
+		return;
+	}
 }
 
-async function updateWatchlist(bot: BotAccount, cookieHeader: string): Promise<void> {
-	const coins = await db
-		.select({ id: coin.id, symbol: coin.symbol })
-		.from(coin)
-		.where(eq(coin.isListed, true))
-		.orderBy(sql`random()`)
-		.limit(50);
+async function updateWatchlist(bot: BotAccount, cookieHeader: string, markets: MarketSnapshot): Promise<void> {
+	const coins = markets.signals.filter(market => market.volume > 0)
+		.sort((a, b) => b.playerCount - a.playerCount || b.volume - a.volume).slice(0, 40);
 	if (coins.length === 0) return;
 
 	const entries = await db
@@ -1496,14 +1382,14 @@ async function useShop(bot: BotAccount, cookieHeader: string): Promise<void> {
 	}
 }
 
-type BotAction = (bot: BotAccount, cookieHeader: string) => Promise<void>;
+type BotAction = (bot: BotAccount, cookieHeader: string, markets: MarketSnapshot) => Promise<void>;
 
 // [weight, action]. Trading dominates so the markets stay busy.
 const NORMAL_ACTIONS: ReadonlyArray<readonly [number, BotAction]> = [
-	[16, tradeCoin],
+	[36, tradeCoin],
 	[1, playArcade],
-	[2, commentOnCoin],
-	[1, followAnotherBot],
+	[3, commentOnCoin],
+	[3, followActiveTrader],
 	[1, updateWatchlist],
 	[1, useShop]
 ];
@@ -1518,29 +1404,29 @@ function pickNormalAction(): BotAction {
 	return tradeCoin;
 }
 
-async function runBot(dueBot: {
-	id: number;
-	username: string;
+async function runBot(member: BotMember, dueBot: {
 	nextCoinAt: Date;
 	nextRugAt: Date;
 	lastSocialAt: Date | null;
-}): Promise<void> {
-	const seed = BOT_SEEDS.find((candidate) => candidate.username === dueBot.username);
-	if (!seed) throw new Error(`No bot configuration exists for ${dueBot.username}`);
-	const bot: BotAccount = { ...seed, ...dueBot };
+}, markets: MarketSnapshot): Promise<void> {
+	const bot: BotAccount = { ...member, ...dueBot };
+	const speed = 0.75 + botHash(`${bot.username}:cadence`) % 65 / 100;
 
 	const [turn] = await db
 		.update(botProfile)
-		.set({ nextActionAt: randomDateInRange(MIN_ACTION_DELAY, MAX_ACTION_DELAY) })
+		.set({ nextActionAt: randomDateInRange(MIN_ACTION_DELAY * speed, MAX_ACTION_DELAY * speed) })
 		.where(and(eq(botProfile.userId, bot.id), lte(botProfile.nextActionAt, new Date())))
 		.returning({ userId: botProfile.userId });
 	if (!turn) return;
 
 	try {
 		await withBotSession(bot.id, async (cookieHeader) => {
-			if (await attemptRugPull(bot, cookieHeader)) return;
+			if (await attemptRugPull(bot, cookieHeader, markets)) return;
 			if (await createCoin(bot, cookieHeader)) return;
-			await pickNormalAction()(bot, cookieHeader);
+			const action = pickNormalAction();
+			const unavailable = (action === followActiveTrader || action === commentOnCoin) && !canPostSocial(bot.lastSocialAt);
+			const avoidsArcade = action === playArcade && botStyle(bot.username).gamble < 0.015;
+			await (unavailable || avoidsArcade ? tradeCoin : action)(bot, cookieHeader, markets);
 		});
 		await writeBotActivity(
 			bot,
@@ -1584,19 +1470,25 @@ export async function runBotTick(): Promise<void> {
 			.where(and(
 				inArray(user.id, bots.map((bot) => bot.id)),
 				eq(user.isBot, true),
-				eq(user.isBanned, false),
+				sql`${user.isBanned} is not true`,
 				lte(botProfile.nextActionAt, new Date())
 			))
 			.orderBy(asc(botProfile.nextActionAt))
 			.limit(MAX_BOTS_PER_TICK);
 
-		for (const dueBot of dueBots) {
-			try {
-				await runBot(dueBot);
-			} catch (botError) {
-				// One bot failing must not stop the rest of the tick.
-				console.error(`Bot @${dueBot.username} failed its turn:`, botError);
-			}
+		if (!dueBots.length) return;
+		const markets = await loadMarketSignals();
+		const roster = new Map(bots.map(bot => [bot.id, bot]));
+		for (let offset = 0; offset < dueBots.length; offset += CONCURRENT_TURNS) {
+			await Promise.all(dueBots.slice(offset, offset + CONCURRENT_TURNS).map(async dueBot => {
+				const member = roster.get(dueBot.id);
+				if (!member) return;
+				try {
+					await runBot(member, dueBot, markets);
+				} catch (botError) {
+					console.error(`Bot @${dueBot.username} failed its turn:`, botError);
+				}
+			}));
 		}
 	} finally {
 		tickInProgress = false;

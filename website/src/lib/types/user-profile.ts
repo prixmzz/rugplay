@@ -4,6 +4,8 @@ export interface CustomBadge {
 	description: string;
 	icon: string;
 	color: string;
+	image?: string | null;
+	automatic?: boolean;
 }
 
 export interface UserProfile {
@@ -24,6 +26,7 @@ export interface UserProfile {
 	founderBadge: boolean;
 	customBadges?: CustomBadge[];
 	profileTitle?: string | null;
+	nameColor?: string | null;
 	avatarFrame?: string | null;
 
 	arcadeWins: number;

@@ -20,6 +20,7 @@
 	import { goto } from '$app/navigation';
 	import { USER_DATA } from '$lib/stores/user-data';
 	import { PORTFOLIO_DATA, fetchPortfolioData } from '$lib/stores/portfolio-data';
+	import { observeRealtime } from '$lib/stores/websocket';
 	import SendMoneyModal from '$lib/components/self/SendMoneyModal.svelte';
 	import SignInConfirmDialog from '$lib/components/self/SignInConfirmDialog.svelte';
 
@@ -30,30 +31,21 @@
 	let sendMoneyModalOpen = $state(false);
 	let shouldSignIn = $state(false);
 
-	const REFRESH_INTERVAL_MS = 15_000;
-
 	onMount(() => {
 		Promise.all([loadPortfolioData(), fetchRecentTransactions()]).then(() => {
 			loading = false;
 		});
 
-		const refresh = () => {
-			if (document.visibilityState !== 'visible' || !$USER_DATA || loading) return;
-			void fetchPortfolioData();
-		};
-		const interval = setInterval(refresh, REFRESH_INTERVAL_MS);
-		document.addEventListener('visibilitychange', refresh);
-
-		return () => {
-			clearInterval(interval);
-			document.removeEventListener('visibilitychange', refresh);
-		};
+		return observeRealtime(() => {
+			if ($USER_DATA && !loading) return Promise.all([loadPortfolioData(true), fetchRecentTransactions(true)]);
+		}, { account: true, market: true });
 	});
 
-	async function loadPortfolioData() {
+	async function loadPortfolioData(quiet = false) {
 		try {
 			const data = await fetchPortfolioData();
 			if (!data) {
+				if (quiet) return;
 				error = 'Failed to load portfolio data';
 				toast.error('Failed to load portfolio data');
 			} else {
@@ -61,23 +53,26 @@
 			}
 		} catch (e) {
 			console.error('Failed to fetch portfolio data:', e);
+			if (quiet) return;
 			error = 'Failed to load portfolio data';
 			toast.error('Failed to load portfolio data');
 		}
 	}
 
-	async function fetchRecentTransactions() {
+	async function fetchRecentTransactions(quiet = false) {
+		const userId = $USER_DATA?.id;
+		if (!userId) return;
 		try {
-			const response = await fetch('/api/transactions');
+			const response = await fetch('/api/transactions', { signal: AbortSignal.timeout(8000) });
 			if (response.ok) {
 				const result = await response.json();
-				transactions = result.transactions.slice(0, 10); // Show last 10 transactions
-			} else {
+				if (userId === $USER_DATA?.id) transactions = result.transactions.slice(0, 10);
+			} else if (!quiet) {
 				toast.error('Failed to load transactions');
 			}
 		} catch (e) {
 			console.error('Failed to fetch transactions:', e);
-			toast.error('Failed to load transactions');
+			if (!quiet) toast.error('Failed to load transactions');
 		}
 	}
 

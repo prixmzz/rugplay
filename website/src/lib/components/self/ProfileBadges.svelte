@@ -1,18 +1,11 @@
 <script lang="ts">
 	import type { UserProfile } from '$lib/types/user-profile';
-	import SilentBadge from './SilentBadge.svelte';
-	import {
-		HashtagIcon,
-		KnightShieldIcon,
-		Fire02Icon,
-		StarIcon,
-		Rocket01Icon,
-	} from '@hugeicons/core-free-icons';
+	import { Bot, Flame, Hash, Rocket, ShieldCheck, Star, Trophy } from 'lucide-svelte';
 	import { getPrestigeName, getPrestigeColor } from '$lib/utils';
 	import type { SeasonTrophyTier } from '$lib/data/seasons';
-	import { Trophy } from 'lucide-svelte';
 	import * as Tooltip from '$lib/components/ui/tooltip';
 	import { Badge } from '$lib/components/ui/badge';
+	import BadgeMark from './BadgeMark.svelte';
 
 	let {
 		user,
@@ -50,34 +43,28 @@
 
 <div class="flex flex-wrap items-center gap-1">
 	{#if user.isBot}
-		<Badge variant="outline" class="border-violet-500/50 text-violet-500 {badgeClass}">BOT</Badge>
+		<Badge variant="outline" class="border-violet-500/50 text-violet-500 {badgeClass}"><Bot class="size-3.5" /> Bot</Badge>
 	{/if}
 	{#each user.customBadges ?? [] as badge (badge.id)}
-		<Badge variant="outline" class={badgeClass} style={`border-color: ${badge.color}`} title={badge.description || badge.name}>
-			<span aria-hidden="true">{badge.icon}</span> {badge.name}
-		</Badge>
+		<BadgeMark {badge} extraClass={badgeClass} />
 	{/each}
 	{#if showId}
-		<SilentBadge icon={HashtagIcon} class="text-muted-foreground {badgeClass}" text="#{user.id} to join" />
+		<Badge variant="secondary" class="text-muted-foreground {badgeClass}"><Hash />{user.id} to join</Badge>
 	{/if}
 	{#if prestigeName}
-		<SilentBadge icon={StarIcon} text={prestigeName} class="{prestigeColor} {badgeClass}" />
+		<Badge variant="secondary" class="{prestigeColor} {badgeClass}"><Star />{prestigeName}</Badge>
 	{/if}
 	{#if user.loginStreak && user.loginStreak > 1}
-		<SilentBadge
-			icon={Fire02Icon}
-			text="{user.loginStreak} day streak"
-			class="text-orange-500 {badgeClass}"
-		/>
+		<Badge variant="secondary" class="text-orange-500 {badgeClass}"><Flame />{user.loginStreak} day streak</Badge>
 	{/if}
 	{#if user.isAdmin}
-		<SilentBadge icon={KnightShieldIcon} text="Admin" class="text-primary {badgeClass}" />
+		<Badge variant="secondary" class="text-primary {badgeClass}"><ShieldCheck />Admin</Badge>
 	{/if}
 	{#if user.founderBadge}
-		<SilentBadge icon={Rocket01Icon} text="Supporter" class="text-cyan-400 {badgeClass}" />
+		<Badge variant="secondary" class="text-cyan-500 {badgeClass}"><Rocket />Supporter</Badge>
 	{/if}
 	{#if user.halloweenBadge2025}
-		<SilentBadge icon="/pumpkin.png" text="Halloween 2025" class="text-primary {badgeClass}" />
+		<Badge variant="secondary" class="text-primary {badgeClass}"><img src="/pumpkin.png" alt="" class="size-3.5" />Halloween 2025</Badge>
 	{/if}
 	{#if best}
 		<Tooltip.Root>

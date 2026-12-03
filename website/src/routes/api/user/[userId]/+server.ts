@@ -4,9 +4,9 @@ import { user, coin, transaction, userPortfolio } from '$lib/server/db/schema';
 import { eq, desc, sql, count, gte } from 'drizzle-orm';
 import { getUserTrophies, getBestTrophy } from '$lib/server/seasons';
 import { holdingValue, isBotMarket, poolQuoteOnly } from '$lib/server/market-value';
-import { getAssignedBadges } from '$lib/server/custom-badges';
+import { getProfileBadges } from '$lib/server/custom-badges';
 
-export async function GET({ params }) {
+export async function GET({ params, url }) {
     const { userId } = params;
 
     if (!userId) {
@@ -45,6 +45,22 @@ export async function GET({ params }) {
         }
 
         const actualUserId = userProfile.id;
+		const badgeRequest = getProfileBadges(actualUserId);
+		if (url.searchParams.get('view') === 'preview') {
+			const [[holdings], customBadges, { bestTrophy, trophyCount }, seasonTrophies] = await Promise.all([
+				db.select({ value: sql<string>`coalesce(sum(${holdingValue}), 0)` }).from(userPortfolio)
+					.innerJoin(coin, eq(userPortfolio.coinId, coin.id)).where(eq(userPortfolio.userId, actualUserId)),
+				badgeRequest,
+				getBestTrophy(actualUserId),
+				getUserTrophies(actualUserId)
+			]);
+			const baseCurrencyBalance = Number(userProfile.baseCurrencyBalance);
+			const totalPortfolioValue = baseCurrencyBalance + Number(holdings.value);
+			return json({
+				profile: { ...userProfile, customBadges, baseCurrencyBalance, totalPortfolioValue, bestTrophy, trophyCount, seasonTrophies },
+				stats: { baseCurrencyBalance, totalPortfolioValue }
+			});
+		}
 
         const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
         const within24h = gte(transaction.timestamp, twentyFourHoursAgo);
@@ -117,7 +133,7 @@ export async function GET({ params }) {
             .where(eq(transaction.userId, actualUserId)),
             getUserTrophies(actualUserId),
              getBestTrophy(actualUserId),
-             getAssignedBadges(actualUserId)
+             badgeRequest
         ]);
 
         const holdingsValue = portfolioHoldings.reduce((total, holding) => total + Number(holding.value), 0);

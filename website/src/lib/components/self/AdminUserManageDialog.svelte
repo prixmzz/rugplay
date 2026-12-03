@@ -5,7 +5,7 @@
 	import { ACHIEVEMENTS } from '$lib/data/achievements';
 	import { NAME_COLOR_CATALOG } from '$lib/data/shop-catalog';
 	import { toast } from 'svelte-sonner';
-	import { Badge } from '$lib/components/ui/badge';
+	import BadgeMark from './BadgeMark.svelte';
 	import type { CustomBadge } from '$lib/types/user-profile';
 
 	const profileFields: Array<{ key: string; label: string; multiline?: boolean }> = [
@@ -18,7 +18,7 @@
 		{ key: 'nameColor', label: 'Equipped name color' }
 	] as const;
 	const numberFields: Array<{ key: string; label: string; integer?: boolean; date?: boolean }> = [
-		{ key: 'baseCurrencyBalance', label: 'BUSS balance' },
+		{ key: 'baseCurrencyBalance', label: 'Cash balance ($)' },
 		{ key: 'gems', label: 'Gems', integer: true },
 		{ key: 'prestigeLevel', label: 'Prestige level', integer: true },
 		{ key: 'loginStreak', label: 'Login streak', integer: true },
@@ -74,6 +74,8 @@
 	let badgeCatalog = $state<CustomBadge[]>([]);
 	let assignedBadges = $state<number[]>([]);
 	let assigningBadge = $state(false);
+	let selectedBadge = $state(0);
+	let chosenBadge = $derived(badgeCatalog.find(badge => badge.id === selectedBadge));
 
 	function toLocalDateTime(value: unknown): string {
 		if (typeof value !== 'string' || !value) return '';
@@ -89,6 +91,7 @@
 		loadedUserId = null;
 		badgeCatalog = [];
 		assignedBadges = [];
+		selectedBadge = 0;
 		panel = 'Profile';
 		try {
 			const [response, badgesResponse] = await Promise.all([
@@ -308,16 +311,25 @@
 				{:else}
 				<section class="space-y-3">
 					<h3 class="font-semibold">Custom badges</h3>
-					<div class="divide-y rounded-lg border px-3">
-						{#each badgeCatalog as badge (badge.id)}
-							{@const assigned = assignedBadges.includes(badge.id)}
-							<div class="flex items-center justify-between gap-2 py-2">
-								<Badge variant="outline" style={`border-color:${badge.color}`}>{badge.icon} {badge.name}</Badge>
-								<Button type="button" variant="outline" size="sm" disabled={assigningBadge || saving} onclick={() => setBadge(badge.id, !assigned)}>{assigned ? 'Remove' : 'Assign'}</Button>
+					<div class="space-y-2 rounded-lg border p-3">
+						{#if badgeCatalog.length}
+							<div class="flex flex-wrap items-center gap-2">
+								<select aria-label="Choose a badge" bind:value={selectedBadge} class="bg-background min-w-44 flex-1 rounded-md border p-2 text-sm">
+									<option value={0} disabled>Choose a badge</option>
+									{#each badgeCatalog as badge (badge.id)}
+										<option value={badge.id}>{badge.name}{assignedBadges.includes(badge.id) ? ' · assigned' : ''}</option>
+									{/each}
+								</select>
+								{#if chosenBadge}
+									{@const assigned = assignedBadges.includes(chosenBadge.id)}
+									<Button type="button" variant="outline" size="sm" disabled={assigningBadge || saving} onclick={() => setBadge(selectedBadge, !assigned)}>{assigned ? 'Remove' : 'Assign'}</Button>
+								{/if}
 							</div>
+							{#if chosenBadge}<BadgeMark badge={chosenBadge} />{/if}
 						{:else}
-							<p class="text-muted-foreground p-2 text-sm">No badges yet. <a href="/admin/badges" class="text-primary underline">Create one</a>.</p>
-						{/each}
+							<p class="text-muted-foreground text-sm">No custom badges yet.</p>
+						{/if}
+						<a href="/admin/badges" class="text-primary block text-sm underline">Open badge catalog</a>
 					</div>
 				</section>
 				<section class="space-y-3">

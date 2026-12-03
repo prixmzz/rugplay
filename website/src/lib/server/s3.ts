@@ -116,6 +116,14 @@ export async function uploadCoinIcon(
 	body: Uint8Array,
 	contentType: string
 ): Promise<string> {
+	return uploadUniqueIcon(`coins/${coinSymbol.toLowerCase()}`, body, contentType);
+}
+
+export async function uploadBadgeImage(body: Uint8Array, contentType: string): Promise<string> {
+	return uploadUniqueIcon('badges/badge', body, contentType);
+}
+
+async function uploadUniqueIcon(prefix: string, body: Uint8Array, contentType: string): Promise<string> {
 	if (!contentType || !contentType.startsWith('image/')) {
 		throw new Error('Invalid file type. Only images are allowed.');
 	}
@@ -127,7 +135,7 @@ export async function uploadCoinIcon(
 
 	const processedImage = await processImage(Buffer.from(body));
 
-	const key = `coins/${coinSymbol.toLowerCase()}-${randomUUID()}.webp`;
+	const key = `${prefix}-${randomUUID()}.webp`;
 
 	const command = new PutObjectCommand({
 		Bucket: getBucket(),

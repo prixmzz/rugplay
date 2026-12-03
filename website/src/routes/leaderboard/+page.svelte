@@ -1,539 +1,230 @@
 <script lang="ts">
-	import PullToRefresh from '$lib/components/self/PullToRefresh.svelte';
-	import * as Card from '$lib/components/ui/card';
-	import { Button } from '$lib/components/ui/button';
-	import DataTable from '$lib/components/self/DataTable.svelte';
-	import LeaderboardSkeleton from '$lib/components/self/skeletons/LeaderboardSkeleton.svelte';
-	import SEO from '$lib/components/self/SEO.svelte';
-	import { onMount } from 'svelte';
-	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
-	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import {
-		TradeDownIcon,
-		CrownIcon,
-		SkullIcon,
-		Target01Icon,
-		Refresh01Icon,
-		Award01Icon,
-		Search01Icon,
-		Cancel01Icon,
-		Wallet01Icon,
-		Calendar01Icon
-	} from '@hugeicons/core-free-icons';
-	import { formatValue, getPublicUrl } from '$lib/utils';
-	import Input from '$lib/components/ui/input/input.svelte';
-	import LeaderboardSearchSkeleton from '$lib/components/self/skeletons/LeaderboardSearchSkeleton.svelte';
+	import { page } from '$app/state';
+	import { onMount } from 'svelte';
+	import { ArrowDownRight, ArrowLeftRight, ArrowUpRight, Bot, ChevronLeft, ChevronRight, Crown, Medal, RefreshCw, Search, Trophy, Wallet, X } from 'lucide-svelte';
+	import { Badge } from '$lib/components/ui/badge';
+	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
 	import * as Avatar from '$lib/components/ui/avatar';
-	import ProfileBadges from '$lib/components/self/ProfileBadges.svelte';
+	import * as Card from '$lib/components/ui/card';
+	import SEO from '$lib/components/self/SEO.svelte';
 	import UserName from '$lib/components/self/UserName.svelte';
+	import PullToRefresh from '$lib/components/self/PullToRefresh.svelte';
+	import { formatValue, getPublicUrl } from '$lib/utils';
 
-	let searchOffset = $state(0);
-	let searchQuery = $state('');
-	let searchQueryValue = $state('');
-	let searchQueryTimeout = $state<NodeJS.Timeout | null>(null);
-	let leaderboardData = $state<any>(null);
-	let loading = $state(true);
+	const boards = [
+		{ id: 'paperMillionaires', label: 'Portfolio', metric: 'totalPortfolioValue', unit: 'Portfolio value', Icon: Trophy, description: 'Cash plus the current value of each player’s holdings.' },
+		{ id: 'cashKings', label: 'Cash', metric: 'baseCurrencyBalance', unit: 'Cash balance', Icon: Wallet, description: 'Spendable dollars in each trading wallet.' },
+		{ id: 'topRugpullers', label: 'Net selling', metric: 'totalExtracted', unit: 'Net sales · 24h', Icon: ArrowLeftRight, description: 'Dollars received from sales minus dollars spent on buys in the last 24 hours.' },
+		{ id: 'biggestLosers', label: 'Trading losses', metric: 'totalLoss', unit: 'Est. loss · 24h', Icon: ArrowDownRight, description: 'Estimated losses on the last 24 hours of trades, using current quotes for net coins bought.' }
+	] as const;
+	const actors = [{ id: 'player', label: 'Players' }, { id: 'bot', label: 'Bots' }, { id: 'all', label: 'Everyone' }] as const;
+	const podiumColors = ['border-amber-500/30 bg-amber-500/8', 'border-slate-400/30 bg-slate-500/8', 'border-orange-700/30 bg-orange-500/8'];
+	const podiumText = ['text-amber-600 dark:text-amber-400', 'text-slate-500 dark:text-slate-300', 'text-orange-700 dark:text-orange-400'];
+	const pageSize = 9;
+	type BoardId = (typeof boards)[number]['id'];
+	type Entry = {
+		userId?: number;
+		id?: number;
+		username: string;
+		name: string;
+		image: string | null;
+		nameColor?: string | null;
+		founderBadge?: boolean;
+		isBot: boolean;
+		baseCurrencyBalance?: number | string;
+		totalPortfolioValue?: number;
+		totalExtracted?: number;
+		totalLoss?: number;
+		liquidityRatio?: number;
+	};
+	type Rankings = Record<BoardId, Entry[]> & { asOf: string };
+	let boardId = $state<BoardId>('paperMillionaires');
+	let actor = $state<(typeof actors)[number]['id']>('player');
+	let query = $state('');
+	let search = $derived((page.url.searchParams.get('search') ?? '').trim().replace(/^@/, '').slice(0, 60));
+	let searchPage = $state(0);
+	let rankings = $state<Rankings | null>(null);
+	let results = $state<Entry[]>([]);
+	let total = $state(0);
+	let status = $state<'loading' | 'ready' | 'error'>('loading');
+	let request: AbortController | undefined;
+	let active = $derived(boards.find(board => board.id === boardId) ?? boards[0]);
+	let entries = $derived(rankings?.[active.id] ?? []);
 
-	onMount(async () => {
-		const urlParams = new URLSearchParams(window.location.search);
-		const search = urlParams.get('search');
-
-		searchQuery = search || '';
-		searchQueryValue = search || '';
-
-		await fetchLeaderboardData();
+	$effect(() => { query = search; });
+	$effect(() => {
+		void load(actor, search, searchPage * pageSize, true);
+		return () => request?.abort();
 	});
 
-	function handleSearchKeydown(event: KeyboardEvent) {
-		if (!/^[a-zA-Z0-9]$/.test(event.key) && event.key !== 'Enter') {
-			return;
-		}
-		if (searchQueryTimeout) {
-			clearTimeout(searchQueryTimeout);
-		}
+	onMount(() => {
+		const refresh = setInterval(() => {
+			if (!search && document.visibilityState === 'visible') void load(actor, '', 0, false);
+		}, 60_000);
+		return () => clearInterval(refresh);
+	});
 
-		if (event.key === 'Enter') {
-			searchQueryValue = searchQuery;
-			fetchLeaderboardData();
-			return;
+	async function load(scope: typeof actor, term: string, offset: number, showLoading: boolean) {
+		request?.abort();
+		const controller = new AbortController();
+		request = controller;
+		if (showLoading) status = 'loading';
+		const params = new URLSearchParams({ actor: scope });
+		if (term) {
+			params.set('search', term);
+			params.set('limit', String(pageSize));
+			params.set('offset', String(offset));
 		}
-
-		searchQueryTimeout = setTimeout(() => {
-			searchQueryValue = searchQuery;
-			fetchLeaderboardData();
-		}, 500);
-	}
-
-	async function fetchLeaderboardData(offset = 0) {
-		loading = true;
 		try {
-			const response = await fetch(`/api/leaderboard?search=${searchQueryValue}&offset=${offset}`);
-			if (response.ok) {
-				leaderboardData = await response.json();
+			const response = await fetch(`/api/leaderboard?${params}`, {
+				cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)])
+			});
+			if (!response.ok) throw new Error('Could not load rankings');
+			const data = await response.json();
+			if (controller.signal.aborted) return;
+			if (term) {
+				results = data.results;
+				total = data.total;
 			} else {
-				toast.error('Failed to load leaderboard data');
+				rankings = data;
 			}
-		} catch (e) {
-			console.error('Failed to fetch leaderboard data:', e);
-			toast.error('Failed to load leaderboard data');
-		} finally {
-			loading = false;
+			status = 'ready';
+		} catch {
+			if (!controller.signal.aborted && showLoading) status = 'error';
 		}
 	}
 
-	function getRankIcon(index: number) {
-		switch (index) {
-			case 0:
-				return { icon: CrownIcon, color: 'text-yellow-500' };
-			case 1:
-				return { icon: Award01Icon, color: 'text-gray-400' };
-			case 2:
-				return { icon: Award01Icon, color: 'text-orange-600' };
-			default:
-				return { icon: Target01Icon, color: 'text-muted-foreground' };
-		}
+	function applySearch(value: string) {
+		const url = new URL(page.url);
+		const term = value.trim().replace(/^@/, '');
+		searchPage = 0;
+		if (term) url.searchParams.set('search', term);
+		else url.searchParams.delete('search');
+		void goto(url, { keepFocus: true, noScroll: true });
 	}
 
-	function getLiquidityWarning(liquidityRatio: number) {
-		if (liquidityRatio < 0.1) return { text: '90%+ illiquid', color: 'text-destructive' };
-		if (liquidityRatio < 0.3) return { text: '70%+ illiquid', color: 'text-orange-600' };
-		if (liquidityRatio < 0.5) return { text: '50%+ illiquid', color: 'text-yellow-600' };
-		return { text: 'Mostly liquid', color: 'text-success' };
+	function refresh() {
+		return load(actor, search, searchPage * pageSize, true);
 	}
 
-	const searchColumns = [
-		{
-			key: 'user',
-			label: 'User',
-			render: (value: any, row: any) => ({
-				component: 'user',
-				image: row.image,
-				name: row.name,
-				username: row.username,
-				nameColor: row.nameColor,
-				founderBadge: row.founderBadge
-			})
-		}
-	];
-
-	const rugpullersColumns = [
-		{
-			key: 'rank',
-			label: 'Rank',
-			class: 'w-12 sm:w-auto sm:min-w-[80px]',
-			render: (value: any, row: any, index: number) => {
-				const rankInfo = getRankIcon(index);
-				return {
-					component: 'rank',
-					icon: rankInfo.icon,
-					color: rankInfo.color,
-					number: index + 1
-				};
-			}
-		},
-		{
-			key: 'user',
-			label: 'User',
-			render: (value: any, row: any) => ({
-				component: 'user',
-				image: row.image,
-				name: row.name,
-				username: row.username,
-				nameColor: row.nameColor,
-				founderBadge: row.founderBadge
-			})
-		},
-		{
-			key: 'totalExtracted',
-			label: 'Profit',
-			class: 'text-success font-mono text-sm font-bold',
-			render: (value: any) => formatValue(value)
-		}
-	];
-
-	const losersColumns = [
-		{
-			key: 'rank',
-			label: 'Rank',
-			class: 'w-12 sm:w-auto sm:min-w-[80px]',
-			render: (value: any, row: any, index: number) => {
-				const rankInfo = getRankIcon(index);
-				return {
-					component: 'rank',
-					icon: rankInfo.icon,
-					color: rankInfo.color,
-					number: index + 1
-				};
-			}
-		},
-		{
-			key: 'user',
-			label: 'User',
-			render: (value: any, row: any) => ({
-				component: 'user',
-				image: row.image,
-				name: row.name,
-				username: row.username,
-				nameColor: row.nameColor,
-				founderBadge: row.founderBadge
-			})
-		},
-		{
-			key: 'totalLoss',
-			label: 'Loss',
-			class: 'text-destructive font-mono text-sm font-bold',
-			render: (value: any) => `-${formatValue(value)}`
-		}
-	];
-
-	const cashKingsColumns = [
-		{
-			key: 'rank',
-			label: 'Rank',
-			class: 'w-12 sm:w-auto sm:min-w-[80px]',
-			render: (value: any, row: any, index: number) => {
-				const rankInfo = getRankIcon(index);
-				return {
-					component: 'rank',
-					icon: rankInfo.icon,
-					color: rankInfo.color,
-					number: index + 1
-				};
-			}
-		},
-		{
-			key: 'user',
-			label: 'User',
-			render: (value: any, row: any) => ({
-				component: 'user',
-				image: row.image,
-				name: row.name,
-				username: row.username,
-				nameColor: row.nameColor,
-				founderBadge: row.founderBadge
-			})
-		},
-		{
-			key: 'baseCurrencyBalance',
-			label: 'Cash',
-			class: 'text-success font-mono text-sm font-bold',
-			render: (value: any) => formatValue(value)
-		}
-	];
-
-	const millionairesColumns = [
-		{
-			key: 'rank',
-			label: 'Rank',
-			class: 'w-12 sm:w-auto sm:min-w-[80px]',
-			render: (value: any, row: any, index: number) => {
-				const rankInfo = getRankIcon(index);
-				return {
-					component: 'rank',
-					icon: rankInfo.icon,
-					color: rankInfo.color,
-					number: index + 1
-				};
-			}
-		},
-		{
-			key: 'user',
-			label: 'User',
-			render: (value: any, row: any) => ({
-				component: 'user',
-				image: row.image,
-				name: row.name,
-				username: row.username,
-				nameColor: row.nameColor,
-				founderBadge: row.founderBadge
-			})
-		},
-		{
-			key: 'totalPortfolioValue',
-			label: 'Portfolio',
-			class: 'text-success font-mono text-sm font-bold',
-			render: (value: any) => formatValue(value)
-		},
-		{
-			key: 'liquidityRatio',
-			label: 'Liquidity',
-			render: (value: any) => {
-				const info = getLiquidityWarning(value);
-				return {
-					component: 'badge',
-					variant: 'secondary',
-					class: `text-xs ${info.color}`,
-					text: info.text
-				};
-			}
-		}
-	];
+	function amount(entry: Entry) {
+		const value = Number(entry[active.metric] ?? 0);
+		return active.id === 'biggestLosers' ? -value : value;
+	}
 </script>
 
-<SEO
-	title="Leaderboard - Rugplay"
-	description="View top performers in the Rugplay cryptocurrency simulation game. See rankings for biggest profits, losses, cash holders, and portfolio values in our virtual trading game."
-	keywords="crypto game leaderboard, trading simulation rankings, virtual portfolio rankings, crypto game winners"
-/>
+<SEO title="Leaderboard - Rugplay" description="Compare the top portfolios, cash balances, and trading activity across Rugplay players and bots." />
+<PullToRefresh onRefresh={refresh} />
 
-<PullToRefresh onRefresh={() => fetchLeaderboardData()} />
+{#snippet account(entry: Entry, large = false)}
+	<Avatar.Root class={large ? 'size-12 shrink-0 sm:size-14' : 'size-10 shrink-0'}>
+		<Avatar.Image src={getPublicUrl(entry.image)} alt="" />
+		<Avatar.Fallback>{entry.name?.charAt(0) || '?'}</Avatar.Fallback>
+	</Avatar.Root>
+	<div class="min-w-0">
+		<div class="flex items-center gap-1.5">
+			<UserName name={entry.name} nameColor={entry.nameColor} founderBadge={entry.founderBadge} class="truncate font-semibold" />
+			{#if entry.isBot}<Badge variant="outline" class="text-muted-foreground shrink-0"><Bot class="size-3" /> Bot</Badge>{/if}
+		</div>
+		<p class="text-muted-foreground truncate text-xs">@{entry.username}</p>
+	</div>
+{/snippet}
 
-<div class="container mx-auto max-w-7xl py-4 md:p-6">
-	<header class="mb-6 md:mb-8">
-		<div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+<div class="mx-auto max-w-6xl space-y-5 py-5 sm:py-8">
+	<header class="from-primary/12 to-card overflow-hidden rounded-2xl border bg-gradient-to-br p-5 sm:p-8">
+		<div class="flex flex-wrap items-start justify-between gap-4">
 			<div>
-				<h1 class="text-2xl font-bold md:text-3xl">Leaderboard</h1>
-				<p class="text-muted-foreground text-sm md:text-base">Top performers and market activity</p>
+				<p class="text-primary flex items-center gap-2 text-xs font-semibold tracking-wider uppercase"><Trophy class="size-4" /> Rugplay rankings</p>
+				<h1 class="mt-2 text-3xl font-bold tracking-tight sm:text-5xl">Leaderboard</h1>
+				<p class="text-muted-foreground mt-2 max-w-lg text-sm sm:text-base">See who has the biggest portfolio, who holds the most cash, and who’s moving money through the market.</p>
 			</div>
-			<div class="flex items-center gap-4">
-				<div class="relative flex flex-grow items-center">
-					<HugeiconsIcon icon={Search01Icon} size={16} class="pointer-events-none absolute left-3"></HugeiconsIcon>
-					<Input
-						type="text"
-						placeholder="Search by username..."
-						enterkeyhint="search"
-						autocapitalize="off"
-						autocorrect="off"
-						spellcheck="false"
-						class="flex-grow pl-10"
-						bind:value={searchQuery}
-						onkeydown={handleSearchKeydown}
-					/>
-				</div>
-				{#if searchQueryValue}
-					<Button
-						variant="outline"
-						onclick={() => {
-							searchQuery = '';
-							searchQueryValue = '';
-							fetchLeaderboardData();
-						}}
-						disabled={loading}
-						class="w-fit"
-					>
-						<HugeiconsIcon icon={Cancel01Icon} class="h-4 w-4" />
-					</Button>
-				{/if}
-				<Button
-					variant="outline"
-					onclick={() => fetchLeaderboardData(searchOffset)}
-					disabled={loading}
-					class="w-fit"
-				>
-					<HugeiconsIcon icon={Refresh01Icon} class="h-4 w-4" />
-				</Button>
-			</div>
+			<Button href="/season" variant="outline">Season standings <ArrowUpRight class="size-4" /></Button>
 		</div>
 	</header>
-	{#if loading}
-		{#if searchQueryValue}
-			<LeaderboardSearchSkeleton />
-		{:else}
-			<LeaderboardSkeleton />
-		{/if}
-	{:else if !leaderboardData}
-		<div class="flex h-96 items-center justify-center">
-			<div class="text-center">
-				<div class="text-muted-foreground mb-4 text-lg md:text-xl">Failed to load leaderboard</div>
-				<Button onclick={() => fetchLeaderboardData()}>Try Again</Button>
-			</div>
+
+	<div class="bg-card flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3">
+		<div role="group" aria-label="Account type" class="flex flex-wrap gap-1">
+			{#each actors as option (option.id)}
+				<Button size="sm" variant={actor === option.id ? 'secondary' : 'ghost'} aria-pressed={actor === option.id} onclick={() => { actor = option.id; searchPage = 0; }}>{option.label}</Button>
+			{/each}
 		</div>
+		<form class="flex min-w-0 flex-1 items-center gap-1.5 sm:max-w-sm" onsubmit={event => { event.preventDefault(); applySearch(query); }}>
+			<Input bind:value={query} aria-label="Find an account" placeholder="Find an account…" type="search" maxlength={60} />
+			{#if search}<Button variant="ghost" size="icon" type="button" aria-label="Clear account search" onclick={() => { query = ''; applySearch(''); }}><X /></Button>{/if}
+			<Button variant="outline" size="icon" type="submit" aria-label="Search accounts"><Search /></Button>
+		</form>
+	</div>
+
+	{#if !search}
+		<div role="group" aria-label="Rank by" class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+			{#each boards as board (board.id)}
+				<Button variant={boardId === board.id ? 'default' : 'outline'} aria-pressed={boardId === board.id} class="justify-start sm:justify-center" onclick={() => boardId = board.id}><board.Icon class="size-4" />{board.label}</Button>
+			{/each}
+		</div>
+	{/if}
+
+	{#if status === 'loading'}
+		<div class="text-muted-foreground min-h-32 rounded-xl border p-6 text-sm" role="status">{search ? 'Finding accounts…' : 'Loading rankings…'}</div>
+	{:else if status === 'error'}
+		<div class="rounded-xl border p-6"><p class="mb-3 text-sm">The leaderboard couldn’t be loaded.</p><Button variant="outline" onclick={refresh}><RefreshCw class="size-4" /> Try again</Button></div>
+	{:else if search}
+		<Card.Root>
+			<Card.Header><Card.Title>Search results</Card.Title><Card.Description>{total.toLocaleString()} {total === 1 ? 'account' : 'accounts'} matching “{search}”</Card.Description></Card.Header>
+			<Card.Content class="space-y-2">
+				{#each results as entry (entry.id)}
+					<a href={`/user/${encodeURIComponent(entry.username)}`} data-user-preview={entry.id} class="hover:bg-muted/50 flex items-center justify-between gap-3 rounded-lg border p-3">
+						<div class="flex min-w-0 items-center gap-3">{@render account(entry)}</div>
+						<span class="shrink-0 font-mono text-sm" title={String(entry.totalPortfolioValue ?? 0)}>{formatValue(entry.totalPortfolioValue ?? 0, true)}</span>
+					</a>
+				{:else}<p class="text-muted-foreground py-3 text-sm">No accounts on this page.</p>{/each}
+			</Card.Content>
+			{#if total > pageSize || searchPage > 0}
+				<Card.Footer class="justify-between gap-2">
+					<Button size="sm" variant="outline" disabled={searchPage === 0} onclick={() => searchPage--}><ChevronLeft class="size-4" /> Previous</Button>
+					<span class="text-muted-foreground text-xs">Page {searchPage + 1}</span>
+				<Button size="sm" variant="outline" disabled={(searchPage + 1) * pageSize >= total} onclick={() => searchPage++}>Next <ChevronRight class="size-4" /></Button>
+				</Card.Footer>
+			{/if}
+		</Card.Root>
 	{:else}
-		<div class="grid gap-4 md:gap-6 xl:grid-cols-2">
-			{#if searchQueryValue}
-				{#if leaderboardData.results.length > 0}
-					<div class="flex flex-col xl:col-span-2">
-						<div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-							{#each leaderboardData.results as user}
-								<Card.Root
-									class="hover:bg-muted/50 cursor-pointer gap-1 transition duration-200"
-									onclick={() => goto(`/user/${user.username}`)}
-								>
-									<Card.Content>
-										<div class="flex items-start gap-4">
-											<Avatar.Root class="h-12 w-12 shrink-0">
-												<Avatar.Image src={getPublicUrl(user.image)} alt={user.name} />
-												<Avatar.Fallback class="text-sm"
-													>{user.name?.charAt(0) || '?'}</Avatar.Fallback
-												>
-											</Avatar.Root>
-											<div class="flex flex-grow flex-col">
-												<div class="flex items-center gap-2">
-													<h4 class="max-w-[150px] truncate text-sm font-semibold sm:max-w-[200px]">
-															<UserName name={user.name} nameColor={user.nameColor} />
-													</h4>
-													<ProfileBadges {user} showId={true} size="sm" />
-												</div>
-												<p class="text-muted-foreground text-sm">@{user.username}</p>
-												<div class="mt-2 flex flex-col gap-1">
-													<div class="flex items-center justify-between">
-														<span class="text-muted-foreground flex items-center gap-2 text-xs">
-															<HugeiconsIcon icon={Wallet01Icon} class="h-3 w-3" />
-															Portfolio
-														</span>
-														<span class="font-mono text-sm font-medium">
-															{formatValue(user.totalPortfolioValue, true)}
-														</span>
-													</div>
-
-													<div class="flex items-center justify-between">
-														<span class="text-muted-foreground flex items-center gap-2 text-xs">
-															<HugeiconsIcon icon={Wallet01Icon} class="h-3 w-3" />
-															Cash
-														</span>
-														<span class="text-success font-mono text-sm font-medium">
-															{formatValue(user.baseCurrencyBalance)}
-														</span>
-													</div>
-												</div>
-												<div class="mt-2 flex items-center gap-2">
-													<HugeiconsIcon icon={Calendar01Icon} class="text-muted-foreground h-4 w-4" />
-													<p class="text-muted-foreground text-xs">
-														Joined {new Date(user.createdAt).toLocaleDateString('en-US', {
-															year: 'numeric',
-															month: 'long'
-														})}
-													</p>
-												</div>
-											</div>
-										</div>
-									</Card.Content>
-								</Card.Root>
-							{/each}
-						</div>
-					</div>
-					<div class="flex flex-col items-center justify-between gap-2 lg:flex-row xl:col-span-2">
-						<h2 class="text-muted-foreground text-sm">
-							Showing {1 + searchOffset} - {Math.min(leaderboardData.results.length, 9) +
-								searchOffset} of {leaderboardData.total} results
-						</h2>
-						<div
-							class="flex w-full flex-grow items-center justify-center gap-2 overflow-x-auto lg:w-auto lg:justify-end"
-						>
-							{#each Array(Math.ceil(leaderboardData.total / 9)) as _, index}
-								<Button
-									variant={searchOffset === index * 9 ? 'outline' : 'ghost'}
-									onclick={() => {
-										if (searchOffset === index * 9) return;
-										if (index * 9 > leaderboardData.total) return;
-
-										searchOffset = index * 9;
-										fetchLeaderboardData(searchOffset);
-									}}
-								>
-									<h2 class="text-sm">{index + 1}</h2>
-								</Button>
-							{/each}
-						</div>
-					</div>
-				{:else}
-					<div class="flex h-60 flex-col items-center justify-center xl:col-span-2">
-						<h2 class="mb-4 text-xl">No users found</h2>
-						<p class="text-muted-foreground mb-4 text-sm md:text-base">
-							No users match your search "{searchQueryValue}"
-						</p>
-						<Button
-							variant="outline"
-							onclick={() => {
-								searchQuery = '';
-								searchQueryValue = '';
-								fetchLeaderboardData();
-							}}
-						>
-							<h2 class="text-sm">Clear search</h2>
-						</Button>
-					</div>
+		<section aria-label={`${active.label} rankings`} class="space-y-4">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div><h2 class="text-xl font-semibold">{active.label} leaders</h2><p class="text-muted-foreground text-sm">{active.description}</p></div>
+				{#if rankings}<Button size="sm" variant="ghost" onclick={refresh}><RefreshCw class="size-4" /> Updated {new Date(rankings.asOf).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</Button>{/if}
+			</div>
+			{#if entries.length}
+				<div class="grid gap-3 md:grid-cols-3">
+					{#each entries.slice(0, 3) as entry, index (entry.userId)}
+						<a href={`/user/${encodeURIComponent(entry.username)}`} data-user-preview={entry.userId} class="flex flex-col gap-3 rounded-xl border p-4 transition-shadow hover:shadow-md {podiumColors[index]}">
+							<div class="flex items-center gap-2 text-xs font-semibold tracking-wide uppercase {podiumText[index]}">
+								{#if index === 0}<Crown class="size-4" />{:else}<Medal class="size-4" />{/if} #{index + 1}
+							</div>
+							<div class="flex min-w-0 items-center gap-3">{@render account(entry, true)}</div>
+							<div class="mt-auto border-t border-current/10 pt-3">
+								<p class="font-mono text-2xl font-semibold" title={String(amount(entry))}>{formatValue(amount(entry), true)}</p>
+								<p class="text-muted-foreground mt-1 text-xs">{active.unit}{#if active.id === 'paperMillionaires' && entry.liquidityRatio !== undefined} · {Math.round(entry.liquidityRatio * 100)}% cash{/if}</p>
+							</div>
+						</a>
+					{/each}
+				</div>
+				{#if entries.length > 3}
+					<ol start="4" class="bg-card divide-y overflow-hidden rounded-xl border">
+						{#each entries.slice(3) as entry, index (entry.userId)}
+							<li>
+								<a href={`/user/${encodeURIComponent(entry.username)}`} data-user-preview={entry.userId} class="hover:bg-muted/50 grid grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-2 p-3 sm:gap-4 sm:px-4">
+									<span class="text-muted-foreground font-mono text-sm">{index + 4}</span>
+									<div class="flex min-w-0 items-center gap-2">{@render account(entry)}</div>
+									<span class="font-mono text-sm font-semibold" title={String(amount(entry))}>{formatValue(amount(entry), true)}</span>
+								</a>
+							</li>
+						{/each}
+					</ol>
 				{/if}
 			{:else}
-				<!-- Top Profit Makers -->
-				<Card.Root class="overflow-hidden">
-					<Card.Header class="pb-3 md:pb-4">
-						<Card.Title class="flex items-center gap-2 text-lg text-red-600 md:text-xl">
-							<HugeiconsIcon icon={SkullIcon} class="h-5 w-5 md:h-6 md:w-6" />
-							<span class="truncate">Top Rugpullers (24h)</span>
-						</Card.Title>
-						<Card.Description class="text-xs md:text-sm">
-							Users who made the most profit from selling coins today
-						</Card.Description>
-					</Card.Header>
-					<Card.Content class="p-3 pt-0 md:p-6 md:pt-0">
-						<DataTable
-							columns={rugpullersColumns}
-							data={leaderboardData.topRugpullers}
-							onRowClick={(user) => goto(`/user/${user.userUsername || user.username}`)}
-							emptyMessage="No major profits recorded today"
-							enableUserPreview={true}
-						/>
-					</Card.Content>
-				</Card.Root>
-
-				<!-- Biggest Losses -->
-				<Card.Root class="overflow-hidden">
-					<Card.Header class="pb-3 md:pb-4">
-						<Card.Title class="flex items-center gap-2 text-lg text-orange-600 md:text-xl">
-							<HugeiconsIcon icon={TradeDownIcon} class="h-5 w-5 md:h-6 md:w-6" />
-							<span class="truncate">Biggest Losses (24h)</span>
-						</Card.Title>
-						<Card.Description class="text-xs md:text-sm"
-							>Users who experienced the largest losses today</Card.Description
-						>
-					</Card.Header>
-					<Card.Content class="p-3 pt-0 md:p-6 md:pt-0">
-						<DataTable
-							columns={losersColumns}
-							data={leaderboardData.biggestLosers}
-							onRowClick={(user) => goto(`/user/${user.userUsername || user.username}`)}
-							emptyMessage="No major losses recorded today"
-							enableUserPreview={true}
-						/>
-					</Card.Content>
-				</Card.Root>
-
-				<!-- Top Cash Holders -->
-				<Card.Root class="overflow-hidden">
-					<Card.Header class="pb-3 md:pb-4">
-						<Card.Title class="flex items-center gap-2 text-lg text-green-600 md:text-xl">
-							<HugeiconsIcon icon={CrownIcon} class="h-5 w-5 md:h-6 md:w-6" />
-							<span class="truncate">Top Cash Holders</span>
-						</Card.Title>
-						<Card.Description class="text-xs md:text-sm"
-							>Users with the highest liquid cash balances</Card.Description
-						>
-					</Card.Header>
-					<Card.Content class="p-3 pt-0 md:p-6 md:pt-0">
-						<DataTable
-							columns={cashKingsColumns}
-							data={leaderboardData.cashKings}
-							onRowClick={(user) => goto(`/user/${user.userUsername || user.username}`)}
-							emptyMessage="Everyone's invested! 💸"
-							enableUserPreview={true}
-						/>
-					</Card.Content>
-				</Card.Root>
-
-				<!-- Top Portfolio Values -->
-				<Card.Root class="overflow-hidden">
-					<Card.Header class="pb-3 md:pb-4">
-						<Card.Title class="flex items-center gap-2 text-lg text-cyan-600 md:text-xl">
-							<HugeiconsIcon icon={Award01Icon} class="h-5 w-5 md:h-6 md:w-6" />
-							<span class="truncate">Highest Portfolio Values</span>
-						</Card.Title>
-						<Card.Description class="text-xs md:text-sm"
-							>Users with the largest total portfolio valuations (including illiquid)</Card.Description
-						>
-					</Card.Header>
-					<Card.Content class="p-3 pt-0 md:p-6 md:pt-0">
-						<DataTable
-							columns={millionairesColumns}
-							data={leaderboardData.paperMillionaires}
-							onRowClick={(user) => goto(`/user/${user.userUsername || user.username}`)}
-							emptyMessage="No large portfolios yet! 📉"
-							enableUserPreview={true}
-						/>
-					</Card.Content>
-				</Card.Root>
+				<p class="text-muted-foreground rounded-xl border border-dashed p-6 text-center text-sm">No qualifying accounts in this ranking yet.</p>
 			{/if}
-		</div>
+		</section>
 	{/if}
 </div>

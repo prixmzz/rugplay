@@ -12,7 +12,7 @@
 	import Kbd from '$lib/components/self/Kbd.svelte';
 	import MarketSkeleton from '$lib/components/self/skeletons/MarketSkeleton.svelte';
 	import SEO from '$lib/components/self/SEO.svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
@@ -34,6 +34,7 @@
 	} from '$lib/utils';
 	import { USER_DATA } from '$lib/stores/user-data';
 	import { fetchPortfolioSummary } from '$lib/stores/portfolio-data';
+	import { observeRealtime } from '$lib/stores/websocket';
 	import { WATCHED_SYMBOLS, loadWatchedSymbols, toggleWatched } from '$lib/stores/watchlist';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { CoinData, FilterOption, MarketResponse } from '$lib/types/market';
@@ -42,17 +43,18 @@
 	import { haptic } from '$lib/stores/haptics';
 
 	let { data } = $props();
+	const initialFilters = untrack(() => data.filters);
 
 	let coins = $state<CoinData[]>([]);
 	let totalCount = $state(0);
 	let loading = $state(true);
-	let searchQuery = $state(data.filters.searchQuery);
-	let sortBy = $state(data.filters.sortBy);
-	let sortOrder = $state(data.filters.sortOrder);
-	let priceFilter = $state(data.filters.priceFilter);
-	let changeFilter = $state(data.filters.changeFilter);
+	let searchQuery = $state(initialFilters.searchQuery);
+	let sortBy = $state(initialFilters.sortBy);
+	let sortOrder = $state(initialFilters.sortOrder);
+	let priceFilter = $state(initialFilters.priceFilter);
+	let changeFilter = $state(initialFilters.changeFilter);
 	let showFilterPopover = $state(false);
-	let currentPage = $state(data.filters.page);
+	let currentPage = $state(initialFilters.page);
 
 	const isDesktop = new MediaQuery('(min-width: 768px)');
 	let perPage = $derived(isDesktop.current ? 12 : 9);
@@ -145,7 +147,7 @@
 	}
 
 	const debouncedSearch = debounce(performSearch, 300);
-	let previousSearchQueryForEffect = $state(data.filters.searchQuery);
+	let previousSearchQueryForEffect = $state(initialFilters.searchQuery);
 
 	$effect(() => {
 		searchQuery = data.filters.searchQuery;
@@ -160,6 +162,7 @@
 	onMount(() => {
 		fetchMarketData();
 		if ($USER_DATA) loadWatchedSymbols();
+		return observeRealtime(() => fetchMarketData(true), { market: true });
 	});
 
 	function updateURL() {
@@ -235,14 +238,15 @@
 
 	let marketRequest: AbortController | null = null;
 
-	async function fetchMarketData(): Promise<void> {
+	async function fetchMarketData(quiet: boolean | MouseEvent = false): Promise<void> {
+		if (quiet === true && loading) return;
 		// Cancel the request in flight so a slow, older response can never land on
 		// top of the results for what is typed now.
 		marketRequest?.abort();
 		const controller = new AbortController();
 		marketRequest = controller;
 
-		loading = true;
+		if (quiet !== true) loading = true;
 		try {
 			const params = new URLSearchParams({
 				search: searchQuery,
@@ -254,7 +258,7 @@
 				limit: perPage.toString()
 			});
 
-			const response = await fetch(`/api/market?${params}`, { signal: controller.signal });
+			const response = await fetch(`/api/market?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]) });
 			if (response.ok) {
 				const result: MarketResponse = await response.json();
 				if (controller.signal.aborted) return;
@@ -266,12 +270,12 @@
 				coins = result.coins;
 				totalCount = result.total;
 			} else {
-				toast.error('Failed to load market data');
+				if (quiet !== true) toast.error('Failed to load market data');
 			}
 		} catch (e) {
 			if (controller.signal.aborted) return;
 			console.error('Failed to fetch market data:', e);
-			toast.error('Failed to load market data');
+			if (quiet !== true) toast.error('Failed to load market data');
 		} finally {
 			if (marketRequest === controller) loading = false;
 		}

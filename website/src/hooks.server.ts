@@ -13,6 +13,7 @@ import { eq } from 'drizzle-orm';
 import { minesCleanupInactiveGames, minesAutoCashout } from '$lib/server/games/mines';
 import { towerCleanupInactiveGames } from '$lib/server/games/tower';
 import { checkRateLimit } from '$lib/server/ratelimit';
+import { publishAccountUpdate, publishMarketUpdate } from '$lib/server/realtime';
 
 const RATE_RULES: Array<{
     match: (path: string, method: string) => boolean;
@@ -47,6 +48,12 @@ const RATE_RULES: Array<{
     {
         match: (p, m) => p.startsWith('/api/transfer') && m !== 'GET',
         key: 'transfer',
+        limit: 10,
+        windowSecs: 60
+    },
+    {
+        match: (p, m) => p === '/api/shop/gifts' && m === 'POST',
+        key: 'shop-gift',
         limit: 10,
         windowSecs: 60
     }
@@ -285,6 +292,13 @@ export const handle: Handle = async ({ event, resolve }) => {
     if (event.url.pathname.startsWith('/api/') && !event.url.pathname.startsWith('/api/proxy/')) {
         const response = await svelteKitHandler({ event, resolve, auth, building });
         response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+        if (userData && response.ok && event.request.method !== 'GET' && event.request.method !== 'HEAD') {
+            const path = event.url.pathname;
+            if (/^\/api\/(?:income|transfer|rewards\/claim|achievements\/claim|shop\/(?:crate|equip|gifts)|prestige|season\/join|arcade\/|coin\/(?:create|[^/]+\/trade))/.test(path)) {
+                publishAccountUpdate(userData.id);
+            }
+            if (path === '/api/coin/create' || path.startsWith('/api/admin/coins/')) publishMarketUpdate();
+        }
 
         return response;
     }

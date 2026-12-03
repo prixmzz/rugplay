@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, boolean, decimal, serial, varchar, integer, primaryKey, pgEnum, index, unique, check, customType } from "drizzle-orm/pg-core";
+import { pgTable, text, timestamp, boolean, decimal, serial, varchar, integer, primaryKey, pgEnum, index, unique, check, customType, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 
 export const transactionTypeEnum = pgEnum('transaction_type', ['BUY', 'SELL', 'TRANSFER_IN', 'TRANSFER_OUT']);
@@ -406,8 +406,24 @@ export const customBadge = pgTable('custom_badge', {
 	name: varchar('name', { length: 40 }).notNull().unique(),
 	description: varchar('description', { length: 160 }).notNull().default(''),
 	icon: varchar('icon', { length: 16 }).notNull(),
-	color: varchar('color', { length: 7 }).notNull()
+	color: varchar('color', { length: 7 }).notNull(),
+	image: text('image')
 });
+
+export const shopCrateGift = pgTable('shop_crate_gift', {
+	id: uuid('id').primaryKey(),
+	senderId: integer('sender_id').references(() => user.id, { onDelete: 'set null' }),
+	recipientId: integer('recipient_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
+	tier: varchar('tier', { length: 24 }).notNull(),
+	quantity: integer('quantity').notNull(),
+	createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+	openedAt: timestamp('opened_at', { withTimezone: true })
+}, (table) => [
+	check('shop_crate_gift_quantity_check', sql`${table.quantity} between 1 and 10`),
+	check('shop_crate_gift_distinct_accounts', sql`${table.senderId} <> ${table.recipientId}`),
+	index('shop_crate_gift_inbox_idx').on(table.recipientId, table.createdAt.desc()).where(sql`${table.openedAt} is null`),
+	index('shop_crate_gift_sender_idx').on(table.senderId)
+]);
 
 export const userCustomBadge = pgTable('user_custom_badge', {
 	userId: integer('user_id').notNull().references(() => user.id, { onDelete: 'cascade' }),
@@ -419,7 +435,8 @@ export const userPassiveIncome = pgTable('user_passive_income', {
 	savingsBalance: decimal('savings_balance', { precision: 30, scale: 8 }).notNull().default('0'),
 	savingsInterest: decimal('savings_interest', { precision: 30, scale: 8 }).notNull().default('0'),
 	savingsUpdatedAt: timestamp('savings_updated_at', { withTimezone: true }).notNull().defaultNow(),
-	allowanceClaimedAt: timestamp('allowance_claimed_at', { withTimezone: true }).notNull().defaultNow()
+	allowanceClaimedAt: timestamp('allowance_claimed_at', { withTimezone: true }).notNull().defaultNow(),
+	dailyBonusClaimedAt: timestamp('daily_bonus_claimed_at', { withTimezone: true })
 });
 
 export const userAchievement = pgTable("user_achievement", {
