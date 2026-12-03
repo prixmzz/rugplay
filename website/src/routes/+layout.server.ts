@@ -1,15 +1,8 @@
 import type { LayoutServerLoad } from './$types';
-import { dev } from '$app/environment';
 
 export const load: LayoutServerLoad = async (event) => {
-    // Only set Cache-Control if not already set
-    if (!event.request.headers.get('cache-control')) {
-        event.setHeaders({
-            'Cache-Control': dev
-                ? 'no-cache'
-                : 'private, max-age=30'
-        });
-    }
+    // Navigation data includes the current session, even when it is null.
+    event.setHeaders({ 'Cache-Control': 'private, no-store' });
 
     // Use the user data already fetched and processed in hooks
     return {

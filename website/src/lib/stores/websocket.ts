@@ -34,6 +34,8 @@ export interface PriceUpdate {
     poolBaseCurrencyAmount?: number;
     poolCoinAmountExact?: string;
     poolBaseCurrencyAmountExact?: string;
+    heldSupply?: number;
+    poolQuoteOnly?: boolean;
 }
 
 export interface ArcadeActivity {
@@ -233,7 +235,9 @@ function handlePriceUpdateMessage(message: any): void {
         poolCoinAmount: message.poolCoinAmount,
         poolBaseCurrencyAmount: message.poolBaseCurrencyAmount,
         poolCoinAmountExact: message.poolCoinAmountExact,
-        poolBaseCurrencyAmountExact: message.poolBaseCurrencyAmountExact
+        poolBaseCurrencyAmountExact: message.poolBaseCurrencyAmountExact,
+        heldSupply: message.heldSupply,
+        poolQuoteOnly: message.poolQuoteOnly
     };
 
     priceUpdatesStore.update(updates => ({

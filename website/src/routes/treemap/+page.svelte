@@ -24,6 +24,7 @@
 		name: string;
 		currentPrice: number;
 		marketCap: number;
+		isBotMarket?: boolean;
 		priceChange24h: number;
 		volume24h: number;
 	}
@@ -118,7 +119,7 @@
 						<div class="text-sm text-muted-foreground mb-1">${coin.name}</div>
 						<div class="space-y-1 text-xs">
 							<div>Price: <span class="font-mono">${formatValue(coin.currentPrice)}</span></div>
-							<div>Market Cap: <span class="font-mono">${formatValue(coin.marketCap)}</span></div>
+							<div>${coin.isBotMarket ? 'Holder value' : 'Market Cap'}: <span class="font-mono">${formatValue(coin.marketCap)}</span></div>
 							<div>24h Volume: <span class="font-mono">${formatValue(coin.volume24h)}</span></div>
 							<div>24h Change: <span class="font-mono" style="color: ${changeColor}">${formatChange(coin.priceChange24h)}</span></div>
 						</div>
@@ -188,15 +189,17 @@
 			}
 
 			const data = await response.json();
-			coins =
-				data.coins.map((coin: any) => ({
+			coins = data.coins
+				.filter((coin: CoinData) => !coin.isBotMarket || coin.marketCap > 0)
+				.map((coin: any) => ({
 					symbol: coin.symbol,
 					name: coin.name,
 					currentPrice: coin.currentPrice,
 					marketCap: coin.marketCap,
+					isBotMarket: coin.isBotMarket,
 					priceChange24h: coin.change24h,
 					volume24h: coin.volume24h
-				})) || [];
+				}));
 
 			lastUpdated = new Date();
 		} catch (err) {
@@ -258,7 +261,7 @@
 				</div>
 			</div>
 			<p class="text-muted-foreground">
-				Tile sizes are scaled by market cap to keep smaller coins visible. Color shows 24h price change.
+			Tile sizes are scaled by market value. Bot listings are sized by holder proceeds and appear once they have value outside the pool. Color shows 24h price change.
 			</p>
 			{#if coins.length > 0}
 				<p class="text-muted-foreground mt-1 text-sm">
@@ -298,8 +301,8 @@
 				<Card.Content class="p-8 text-center">
 					<div class="text-muted-foreground">
 						<HugeiconsIcon icon={ChartColumnIcon} class="mx-auto mb-2 h-12 w-12 opacity-50" />
-						<p class="text-lg font-medium">No coins available</p>
-						<p class="text-sm">Create some coins to see the treemap visualization.</p>
+						<p class="text-lg font-medium">No markets with value to display</p>
+						<p class="text-sm">Bot listings appear here once their tokens are held outside the pool.</p>
 					</div>
 				</Card.Content>
 			</Card.Root>

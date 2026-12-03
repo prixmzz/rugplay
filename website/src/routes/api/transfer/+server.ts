@@ -5,6 +5,7 @@ import { user, userPortfolio, coin, transaction, season, seasonParticipant } fro
 import { eq, and, inArray, asc } from 'drizzle-orm';
 import { createNotification } from '$lib/server/notification';
 import { formatValue } from '$lib/utils';
+import { formatTradeAmount, MAX_TRADE_UNITS, parseTradeAmount, tradeAmountNumber } from '$lib/utils/swap';
 import { checkAndAwardAchievements } from '$lib/server/achievements';
 import { CASH_TRANSFER_FEE_RATE } from '$lib/data/constants';
 import type { RequestHandler } from './$types';
@@ -12,7 +13,7 @@ import type { RequestHandler } from './$types';
 interface TransferRequest {
     recipientUsername: string;
     type: 'CASH' | 'COIN';
-    amount: number;
+    amount: number | string;
     coinSymbol?: string;
 }
 
@@ -24,11 +25,16 @@ export const POST: RequestHandler = async ({ request }) => {
     if (!session?.user) {
         throw error(401, 'Not authenticated');
     } try {
-        const { recipientUsername, type, amount, coinSymbol }: TransferRequest = await request.json();
+        const { recipientUsername, type, amount: requestedAmount, coinSymbol }: Partial<TransferRequest> =
+            (await request.json().catch(() => null)) ?? {};
 
-        if (typeof recipientUsername !== 'string' || !recipientUsername || !['CASH', 'COIN'].includes(type) || !amount || typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) {
+        if (typeof recipientUsername !== 'string' || !recipientUsername || (type !== 'CASH' && type !== 'COIN') ||
+            (typeof requestedAmount !== 'number' && !(type === 'COIN' && typeof requestedAmount === 'string'))) {
             throw error(400, 'Invalid transfer parameters');
         }
+
+        const amount = Number(requestedAmount);
+        if (!Number.isFinite(amount) || amount <= 0) throw error(400, 'Invalid transfer amount');
 
         if (amount > Number.MAX_SAFE_INTEGER) {
             throw error(400, 'Transfer amount too large');
@@ -152,6 +158,10 @@ export const POST: RequestHandler = async ({ request }) => {
                 });
 
             } else {
+                const transferQuantity = parseTradeAmount(requestedAmount);
+                if (!transferQuantity) throw error(400, 'Invalid coin amount');
+                const amountExact = formatTradeAmount(transferQuantity);
+                const transferredAmount = tradeAmountNumber(transferQuantity);
                 const normalizedSymbol = coinSymbol!.toUpperCase();
 
                 const [coinData] = await tx
@@ -165,11 +175,14 @@ export const POST: RequestHandler = async ({ request }) => {
                 }
 
                 const coinPrice = Number(coinData.currentPrice) || 0;
-                const estimatedValue = amount * coinPrice;
+                const estimatedValue = transferredAmount * coinPrice;
 
                 if (estimatedValue < 10) {
-                    throw error(400, `Coin transfers require a minimum estimated value of $10.00. ${amount.toFixed(6)} ${coinData.symbol} is worth approximately $${estimatedValue.toFixed(2)}`);
+                    throw error(400, `Coin transfers require a minimum estimated value of $10.00. ${amountExact} ${coinData.symbol} is worth approximately $${estimatedValue.toFixed(2)}`);
                 }
+                const valueUnits = parseTradeAmount(estimatedValue);
+                if (valueUnits === null) throw error(400, 'Transfer value is outside the supported range');
+                const totalValue = formatTradeAmount(valueUnits);
 
                 const [senderHolding] = await tx
                     .select({
@@ -183,9 +196,9 @@ export const POST: RequestHandler = async ({ request }) => {
                     .for('update')
                     .limit(1);
 
-                if (!senderHolding || Number(senderHolding.quantity) < amount) {
-                    const availableAmount = senderHolding ? Number(senderHolding.quantity) : 0;
-                    throw error(400, `Insufficient ${coinData.symbol}. You have ${availableAmount.toFixed(6)} but trying to send ${amount.toFixed(6)}`);
+                const availableQuantity = parseTradeAmount(senderHolding?.quantity ?? '0') ?? 0n;
+                if (availableQuantity < transferQuantity) {
+                    throw error(400, `Insufficient ${coinData.symbol}. You have ${formatTradeAmount(availableQuantity)} but are trying to send ${amountExact}`);
                 }
 
                 const [recipientHolding] = await tx
@@ -198,14 +211,18 @@ export const POST: RequestHandler = async ({ request }) => {
                     .for('update')
                     .limit(1);
 
-                const totalValue = amount * coinPrice;
+                const recipientQuantity = parseTradeAmount(recipientHolding?.quantity ?? '0');
+                if (recipientQuantity === null || recipientQuantity + transferQuantity > MAX_TRADE_UNITS) {
+                    throw error(400, 'Transfer would exceed the supported coin balance');
+                }
+                const newRecipientQuantity = formatTradeAmount(recipientQuantity + transferQuantity);
 
-                const newSenderQuantity = Number(senderHolding.quantity) - amount;
-                if (newSenderQuantity > 0.000001) {
+                const remainingQuantity = availableQuantity - transferQuantity;
+                if (remainingQuantity > 0n) {
                     await tx
                         .update(userPortfolio)
                         .set({
-                            quantity: newSenderQuantity.toString(),
+                            quantity: formatTradeAmount(remainingQuantity),
                             updatedAt: new Date()
                         })
                         .where(and(
@@ -222,11 +239,10 @@ export const POST: RequestHandler = async ({ request }) => {
                 }
 
                 if (recipientHolding) {
-                    const newRecipientQuantity = Number(recipientHolding.quantity) + amount;
                     await tx
                         .update(userPortfolio)
                         .set({
-                            quantity: newRecipientQuantity.toString(),
+                            quantity: newRecipientQuantity,
                             updatedAt: new Date()
                         })
                         .where(and(
@@ -239,7 +255,7 @@ export const POST: RequestHandler = async ({ request }) => {
                         .values({
                             userId: recipientData.id,
                             coinId: coinData.id,
-                            quantity: amount.toString()
+                            quantity: amountExact
                         });
                 }
 
@@ -247,9 +263,9 @@ export const POST: RequestHandler = async ({ request }) => {
                     userId: senderId,
                     coinId: coinData.id,
                     type: 'TRANSFER_OUT',
-                    quantity: amount.toString(),
-                    pricePerCoin: coinPrice.toString(),
-                    totalBaseCurrencyAmount: totalValue.toString(),
+                    quantity: amountExact,
+                    pricePerCoin: coinData.currentPrice,
+                    totalBaseCurrencyAmount: totalValue,
                     timestamp: new Date(),
                     senderUserId: senderId,
                     recipientUserId: recipientData.id
@@ -259,9 +275,9 @@ export const POST: RequestHandler = async ({ request }) => {
                     userId: recipientData.id,
                     coinId: coinData.id,
                     type: 'TRANSFER_IN',
-                    quantity: amount.toString(),
-                    pricePerCoin: coinPrice.toString(),
-                    totalBaseCurrencyAmount: totalValue.toString(),
+                    quantity: amountExact,
+                    pricePerCoin: coinData.currentPrice,
+                    totalBaseCurrencyAmount: totalValue,
                     timestamp: new Date(),
                     senderUserId: senderId,
                     recipientUserId: recipientData.id
@@ -272,7 +288,7 @@ export const POST: RequestHandler = async ({ request }) => {
                         recipientData.id.toString(),
                         'TRANSFER',
                         'Coins received!',
-                        `You received ${amount.toFixed(6)} *${coinData.symbol} from @${senderData.username}`,
+                        `You received ${amountExact} *${coinData.symbol} from @${senderData.username}`,
                         `/coin/${normalizedSymbol}`
                     );
                 });
@@ -282,11 +298,12 @@ export const POST: RequestHandler = async ({ request }) => {
                 return json({
                     success: true,
                     type: 'COIN',
-                    amount,
+                    amount: transferredAmount,
+                    amountExact,
                     coinSymbol: coinData.symbol,
                     coinName: coinData.name,
                     recipient: recipientData.username,
-                    newQuantity: newSenderQuantity
+                    newQuantity: tradeAmountNumber(remainingQuantity)
                 });
             }
         });

@@ -3,9 +3,11 @@ import { db } from '$lib/server/db';
 import { user, transaction, userPortfolio, coin } from '$lib/server/db/schema';
 import { eq, desc, gte, and, or, sql, inArray, ilike, count } from 'drizzle-orm';
 import { redis } from '$lib/server/redis';
+import { holdingValue } from '$lib/server/market-value';
 
-const LEADERBOARD_CACHE_KEY = 'leaderboard:data:v1';
+const LEADERBOARD_CACHE_KEY = 'leaderboard:data:v2';
 const LEADERBOARD_CACHE_TTL_SECS = 60;
+const totalHoldingsValue = sql<number>`coalesce(sum(${holdingValue}), 0)`;
 
 async function getLeaderboardData() {
     try {
@@ -141,7 +143,7 @@ async function getLeaderboardData() {
                 nameColor: richestUsers.nameColor,
                 founderBadge: richestUsers.founderBadge,
                 baseCurrencyBalance: richestUsers.baseCurrencyBalance,
-                coinValue: sql<number>`COALESCE(SUM(CAST(${userPortfolio.quantity} AS NUMERIC) * CAST(${coin.currentPrice} AS NUMERIC)), 0)`
+                coinValue: totalHoldingsValue
             })
                 .from(richestUsers)
                 .leftJoin(userPortfolio, eq(userPortfolio.userId, richestUsers.id))
@@ -157,13 +159,13 @@ async function getLeaderboardData() {
                 nameColor: user.nameColor,
                 founderBadge: user.founderBadge,
                 baseCurrencyBalance: user.baseCurrencyBalance,
-                coinValue: sql<number>`COALESCE(SUM(CAST(${userPortfolio.quantity} AS NUMERIC) * CAST(${coin.currentPrice} AS NUMERIC)), 0)`
+                coinValue: totalHoldingsValue
             })
                 .from(user)
                 .leftJoin(userPortfolio, eq(userPortfolio.userId, user.id))
                 .leftJoin(coin, eq(coin.id, userPortfolio.coinId))
                 .groupBy(user.id, user.username, user.name, user.image, user.nameColor, user.founderBadge, user.baseCurrencyBalance)
-                .orderBy(desc(sql`CAST(${user.baseCurrencyBalance} AS NUMERIC) + COALESCE(SUM(CAST(${userPortfolio.quantity} AS NUMERIC) * CAST(${coin.currentPrice} AS NUMERIC)), 0)`))
+                .orderBy(desc(sql`${user.baseCurrencyBalance} + ${totalHoldingsValue}`))
                 .limit(10)
         ]);
 
@@ -234,8 +236,8 @@ async function getSearchedUsers(query: string, limit = 9, offset = 0) {
             founderBadge: user.founderBadge,
             bio: user.bio,
             baseCurrencyBalance: user.baseCurrencyBalance,
-            coinValue: sql<number>`COALESCE(SUM(CAST(${userPortfolio.quantity} AS NUMERIC) * CAST(${coin.currentPrice} AS NUMERIC)), 0)`,
-            totalPortfolioValue: sql<number>`CAST(${user.baseCurrencyBalance} AS NUMERIC) + COALESCE(SUM(CAST(${userPortfolio.quantity} AS NUMERIC) * CAST(${coin.currentPrice} AS NUMERIC)), 0)`,
+            coinValue: totalHoldingsValue,
+            totalPortfolioValue: sql<number>`${user.baseCurrencyBalance} + ${totalHoldingsValue}`,
             createdAt: user.createdAt
         }).from(user)
             .leftJoin(userPortfolio, eq(userPortfolio.userId, user.id))

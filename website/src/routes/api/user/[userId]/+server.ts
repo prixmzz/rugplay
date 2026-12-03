@@ -3,6 +3,7 @@ import { db } from '$lib/server/db';
 import { user, coin, transaction, userPortfolio } from '$lib/server/db/schema';
 import { eq, desc, sql, count, gte } from 'drizzle-orm';
 import { getUserTrophies, getBestTrophy } from '$lib/server/seasons';
+import { holdingValue, isBotMarket, poolQuoteOnly } from '$lib/server/market-value';
 
 export async function GET({ params }) {
     const { userId } = params;
@@ -53,6 +54,8 @@ export async function GET({ params }) {
                 icon: coin.icon,
                 currentPrice: coin.currentPrice,
                 marketCap: coin.marketCap,
+                isBotMarket,
+                poolQuoteOnly,
                 volume24h: coin.volume24h,
                 change24h: coin.change24h,
                 createdAt: coin.createdAt,
@@ -66,6 +69,7 @@ export async function GET({ params }) {
             .select({
                 quantity: userPortfolio.quantity,
                 currentPrice: coin.currentPrice,
+                value: holdingValue,
                 symbol: coin.symbol,
                 name: coin.name,
                 icon: coin.icon,
@@ -112,11 +116,7 @@ export async function GET({ params }) {
             getBestTrophy(actualUserId)
         ]);
 
-        const holdingsValue = portfolioHoldings.reduce((total, holding) => {
-            const quantity = Number(holding.quantity);
-            const price = Number(holding.currentPrice);
-            return total + (quantity * price);
-        }, 0);
+        const holdingsValue = portfolioHoldings.reduce((total, holding) => total + Number(holding.value), 0);
         const holdings = portfolioHoldings
             .map((holding) => {
                 const quantity = Number(holding.quantity);
@@ -127,7 +127,7 @@ export async function GET({ params }) {
                     icon: holding.icon,
                     quantity,
                     currentPrice: price,
-                    value: quantity * price,
+                    value: Number(holding.value),
                     change24h: Number(holding.change24h)
                 };
             })

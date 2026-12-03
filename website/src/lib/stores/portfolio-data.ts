@@ -12,6 +12,7 @@ export interface PortfolioData extends PortfolioSummary {
     coinHoldings: Array<{
         symbol: string;
         quantity: number;
+        quantityExact?: string;
         currentPrice: number;
         value: number;
         percentageChange: number;

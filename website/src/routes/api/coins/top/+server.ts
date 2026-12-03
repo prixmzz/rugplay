@@ -1,7 +1,8 @@
 import { json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { coin, priceHistory } from '$lib/server/db/schema';
-import { and, eq, desc, gte, inArray, sql } from 'drizzle-orm';
+import { isBotMarket } from '$lib/server/market-value';
+import { and, eq, desc, gt, gte, inArray, not, or, sql } from 'drizzle-orm';
 
 const SPARKLINE_COINS = 6;
 const SPARKLINE_TTL_MS = 60_000;
@@ -60,7 +61,7 @@ export async function GET() {
                 volume24h: coin.volume24h // Read directly from DB
             })
             .from(coin)
-            .where(eq(coin.isListed, true))
+            .where(and(eq(coin.isListed, true), or(not(isBotMarket), gt(coin.marketCap, '0'))))
             .orderBy(desc(coin.marketCap))
             .limit(50);
 

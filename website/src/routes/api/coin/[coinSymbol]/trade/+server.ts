@@ -6,6 +6,7 @@ import { coin, userPortfolio, user, transaction, priceHistory } from '$lib/serve
 import { eq, and, asc } from 'drizzle-orm';
 import { redis } from '$lib/server/redis';
 import { calculate24hMetrics, notifyRugPull } from '$lib/server/amm';
+import { heldSupply } from '$lib/server/market-value';
 import { checkAndAwardAchievements } from '$lib/server/achievements';
 import { SIDEBAR_TRADE_MIN_VALUE, SWAP_FEE_RATE } from '$lib/data/constants';
 import { formatTradeAmount, MAX_TRADE_UNITS, parseTradeAmount, quoteSwap } from '$lib/utils/swap';
@@ -119,7 +120,7 @@ export const POST: RequestHandler = async ({ params, request }) => {
             volume24h: volume24h.toString(),
             ...(expiredLock && { isLocked: false, tradingUnlocksAt: null }),
             updatedAt: now
-        }).where(eq(coin.id, market.id)).returning({ cap: coin.marketCap, volume: coin.volume24h });
+        }).where(eq(coin.id, market.id)).returning({ cap: coin.marketCap, volume: coin.volume24h, heldSupply });
 
         return {
             quote, cashAmount, coinAmount, newBalance, market,
@@ -129,6 +130,8 @@ export const POST: RequestHandler = async ({ params, request }) => {
                 marketCap: Number(updated.cap),
                 change24h: metrics.change24h,
                 volume24h: Number(updated.volume),
+                heldSupply: Number(updated.heldSupply),
+                poolQuoteOnly: false,
                 poolCoinAmount: Number(poolCoinAmountExact),
                 poolBaseCurrencyAmount: Number(poolBaseCurrencyAmountExact),
                 poolCoinAmountExact,

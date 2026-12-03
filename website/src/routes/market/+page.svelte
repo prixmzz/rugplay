@@ -33,6 +33,7 @@
 		formatRelativeTime
 	} from '$lib/utils';
 	import { USER_DATA } from '$lib/stores/user-data';
+	import { fetchPortfolioSummary } from '$lib/stores/portfolio-data';
 	import { WATCHED_SYMBOLS, loadWatchedSymbols, toggleWatched } from '$lib/stores/watchlist';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { CoinData, FilterOption, MarketResponse } from '$lib/types/market';
@@ -228,9 +229,13 @@
 		}
 	}
 
+	async function handleQuickTradeSuccess() {
+		await Promise.all([fetchMarketData(), fetchPortfolioSummary()]);
+	}
+
 	let marketRequest: AbortController | null = null;
 
-	async function fetchMarketData() {
+	async function fetchMarketData(): Promise<void> {
 		// Cancel the request in flight so a slow, older response can never land on
 		// top of the results for what is typed now.
 		marketRequest?.abort();
@@ -253,6 +258,11 @@
 			if (response.ok) {
 				const result: MarketResponse = await response.json();
 				if (controller.signal.aborted) return;
+				if (result.page > 1 && result.coins.length === 0 && result.total > 0) {
+					currentPage = 1;
+					updateURL();
+					return fetchMarketData();
+				}
 				coins = result.coins;
 				totalCount = result.total;
 			} else {
@@ -629,19 +639,23 @@
 							<!-- Price -->
 							<div>
 								<div class="font-mono text-2xl font-bold">
-									${formatPrice(coin.currentPrice)}
+									{coin.poolQuoteOnly ? 'Untraded' : `$${formatPrice(coin.currentPrice)}`}
 								</div>
 								<div class="mt-1 flex items-center gap-2">
-									<Badge variant={coin.change24h >= 0 ? 'success' : 'destructive'} class="text-xs">
-										{formatChange(coin.change24h)}
-									</Badge>
+									{#if coin.poolQuoteOnly}
+										<span class="text-muted-foreground text-xs">Starting pool quote: ${formatPrice(coin.currentPrice)}</span>
+									{:else}
+										<Badge variant={coin.change24h >= 0 ? 'success' : 'destructive'} class="text-xs">
+											{formatChange(coin.change24h)}
+										</Badge>
+									{/if}
 								</div>
 							</div>
 
 							<!-- Stats -->
 							<div class="space-y-2 text-sm">
 								<div class="flex justify-between">
-									<span class="text-muted-foreground">Market Cap</span>
+									<span class="text-muted-foreground">{coin.isBotMarket ? 'Holder value' : 'Market Cap'}</span>
 									<span class="font-mono">{formatMarketCap(coin.marketCap)}</span>
 								</div>
 								<div class="flex justify-between">
@@ -711,6 +725,6 @@
 		switchable
 		coin={quickTradeCoin}
 		userHolding={quickTradeHolding}
-		onSuccess={fetchMarketData}
+		onSuccess={handleQuickTradeSuccess}
 	/>
 {/if}

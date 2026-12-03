@@ -202,7 +202,7 @@
 				{/if}
 			</Dialog.Title>
 			<Dialog.Description>
-				Current price: ${displayedPrice} per {coin.symbol}
+				Pool quote: ${displayedPrice} per {coin.symbol}
 			</Dialog.Description>
 		</Dialog.Header>
 

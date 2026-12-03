@@ -802,7 +802,7 @@ async function ensureStockCoins(bots: BotAccount[]): Promise<void> {
 						initialSupply: supply,
 						circulatingSupply: supply,
 						currentPrice: initialPrice,
-						marketCap: STOCK_LIQUIDITY.toString(),
+						marketCap: '0',
 						poolCoinAmount: supply,
 						poolBaseCurrencyAmount: STOCK_LIQUIDITY.toString(),
 						isListed: true,

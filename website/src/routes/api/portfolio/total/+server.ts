@@ -2,6 +2,7 @@ import { auth } from '$lib/auth';
 import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { user, userPortfolio, coin, transaction } from '$lib/server/db/schema';
+import { holdingValue } from '$lib/server/market-value';
 import { eq, and, inArray } from 'drizzle-orm';
 
 export async function GET({ request }) {
@@ -22,6 +23,7 @@ export async function GET({ request }) {
         db.select({
             quantity: userPortfolio.quantity,
             currentPrice: coin.currentPrice,
+            value: holdingValue,
             symbol: coin.symbol,
             icon: coin.icon,
             change24h: coin.change24h,
@@ -64,7 +66,7 @@ export async function GET({ request }) {
     const coinHoldings = holdings.map((holding) => {
         const quantity = Number(holding.quantity);
         const price = Number(holding.currentPrice);
-        const value = quantity * price;
+        const value = Number(holding.value);
         totalCoinValue += value;
 
         const allTransactions = historyByCoin.get(holding.coinId) ?? [];
@@ -101,6 +103,7 @@ export async function GET({ request }) {
             symbol: holding.symbol,
             icon: holding.icon,
             quantity,
+            quantityExact: holding.quantity,
             currentPrice: price,
             value,
             change24h: Number(holding.change24h),

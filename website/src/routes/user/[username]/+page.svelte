@@ -386,11 +386,12 @@
 			key: 'currentPrice',
 			label: 'Price',
 			class: 'font-mono',
-			render: (value: any) => `$${formatPrice(parseFloat(value))}`
+			render: (value: string, row: { poolQuoteOnly?: boolean }) =>
+				row.poolQuoteOnly ? `Untraded · $${formatPrice(Number(value))} starting quote` : `$${formatPrice(Number(value))}`
 		},
 		{
 			key: 'marketCap',
-			label: 'Market Cap',
+			label: 'Market Value',
 			class: 'hidden font-mono sm:table-cell',
 			render: (value: any) => formatValue(parseFloat(value))
 		},

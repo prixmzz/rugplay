@@ -16,6 +16,7 @@
 	import { toast } from 'svelte-sonner';
 	import { haptic } from '$lib/stores/haptics';
 	import { CASH_TRANSFER_FEE_RATE } from '$lib/data/constants';
+	import { formatTradeAmount, parseTradeAmount, tradeAmountNumber } from '$lib/utils/swap';
 
 	let {
 		open = $bindable(false),
@@ -33,14 +34,18 @@
 	let selectedCoinSymbol = $state('');
 	let loading = $state(false);
 
-	let numericAmount = $derived(parseFloat(amount) || 0);
-	let hasValidAmount = $derived(numericAmount > 0);
+	let coinAmount = $derived(parseTradeAmount(amount) ?? 0n);
+	let numericAmount = $derived(transferType === 'COIN' ? tradeAmountNumber(coinAmount) : Number(amount) || 0);
+	let hasValidAmount = $derived(Number.isFinite(numericAmount) && numericAmount > 0);
 	let hasValidRecipient = $derived(recipientUsername.trim().length > 0);
 	let userBalance = $derived($PORTFOLIO_DATA ? $PORTFOLIO_DATA.baseCurrencyBalance : 0);
 	let coinHoldings = $derived($PORTFOLIO_DATA ? $PORTFOLIO_DATA.coinHoldings : []);
 
 	let selectedCoinHolding = $derived(
 		coinHoldings.find((holding) => holding.symbol === selectedCoinSymbol)
+	);
+	let availableCoinAmount = $derived(
+		parseTradeAmount(selectedCoinHolding?.quantityExact ?? selectedCoinHolding?.quantity ?? 0) ?? 0n
 	);
 
 	let estimatedValue = $derived(
@@ -54,16 +59,8 @@
 	);
 	let cashAmountReceived = $derived(numericAmount - cashTransferFee);
 
-	let maxAmount = $derived(
-		transferType === 'CASH' ? userBalance : selectedCoinHolding ? selectedCoinHolding.quantity : 0
-	);
-
 	let hasEnoughFunds = $derived(
-		transferType === 'CASH'
-			? numericAmount <= userBalance
-			: selectedCoinHolding
-				? numericAmount <= selectedCoinHolding.quantity
-				: false
+		transferType === 'CASH' ? numericAmount <= userBalance : coinAmount <= availableCoinAmount
 	);
 
 	let isWithinCashLimit = $derived(transferType === 'CASH' ? numericAmount >= 10 : true);
@@ -90,11 +87,7 @@
 	}
 
 	function setMaxAmount() {
-		if (transferType === 'CASH') {
-			amount = Math.max(maxAmount, 10).toString();
-		} else {
-			amount = maxAmount.toString();
-		}
+		amount = transferType === 'CASH' ? userBalance.toString() : formatTradeAmount(availableCoinAmount);
 	}
 
 	function handleTypeChange(value: string) {
@@ -126,7 +119,7 @@
 				body: JSON.stringify({
 					recipientUsername: recipientUsername.trim(),
 					type: transferType,
-					amount: numericAmount,
+					amount: transferType === 'COIN' ? formatTradeAmount(coinAmount) : numericAmount,
 					coinSymbol: transferType === 'COIN' ? selectedCoinSymbol : undefined
 				})
 			});
@@ -150,7 +143,7 @@
 				const estimatedValueForToast = estimatedValue;
 				haptic.trigger('success');
 				toast.success('Coins sent successfully!', {
-					description: `Sent ${result.amount.toFixed(6)} ${result.coinSymbol} (≈$${estimatedValueForToast.toFixed(2)}) to @${result.recipient}`
+					description: `Sent ${result.amountExact ?? result.amount} ${result.coinSymbol} (≈$${estimatedValueForToast.toFixed(2)}) to @${result.recipient}`
 				});
 			}
 
@@ -177,14 +170,9 @@
 	);
 
 	let currentCoinLabel = $derived(
-		!selectedCoinSymbol
-			? 'Select coin to send'
-			: (() => {
-					const holding = coinHoldings.find((h) => h.symbol === selectedCoinSymbol);
-					return holding
-						? `*${holding.symbol} (${holding.quantity.toFixed(6)} available)`
-						: selectedCoinSymbol;
-				})()
+		selectedCoinHolding
+			? `*${selectedCoinSymbol} (${formatTradeAmount(availableCoinAmount)} available)`
+			: 'Select coin to send'
 	);
 
 	function handleCoinChange(value: string) {
@@ -260,7 +248,7 @@
 							<Select.Group>
 								{#each coinHoldings as holding}
 									<Select.Item value={holding.symbol} label="*{holding.symbol}">
-										*{holding.symbol} ({holding.quantity.toFixed(6)} available)
+										*{holding.symbol} ({holding.quantityExact ?? holding.quantity.toFixed(8)} available)
 									</Select.Item>
 								{/each}
 							</Select.Group>
@@ -277,9 +265,9 @@
 				<div class="flex gap-2">
 					<Input
 						id="amount"
-						type="number"
+						type={transferType === 'CASH' ? 'number' : 'text'}
 						inputmode="decimal"
-						step={transferType === 'CASH' ? '0.01' : '0.000001'}
+						step={transferType === 'CASH' ? '0.01' : undefined}
 						min="0"
 						bind:value={amount}
 						placeholder="0.00"
@@ -292,7 +280,7 @@
 						Available: {transferType === 'CASH'
 							? `$${userBalance.toFixed(2)}`
 							: selectedCoinHolding
-								? `${selectedCoinHolding.quantity.toFixed(6)} ${selectedCoinSymbol}`
+								? `${formatTradeAmount(availableCoinAmount)} ${selectedCoinSymbol}`
 								: '0'}
 					</p>
 					{#if transferType === 'COIN' && estimatedValue > 0}
@@ -332,7 +320,7 @@
 							<span class="block font-bold">
 								{transferType === 'CASH'
 									? `$${numericAmount.toFixed(2)}`
-									: `${numericAmount.toFixed(6)} ${selectedCoinSymbol}`}
+									: `${formatTradeAmount(coinAmount)} ${selectedCoinSymbol}`}
 							</span>
 							{#if transferType === 'COIN' && estimatedValue > 0}
 								<span class="text-muted-foreground text-xs">

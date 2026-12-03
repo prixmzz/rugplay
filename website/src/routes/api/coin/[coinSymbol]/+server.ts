@@ -4,6 +4,7 @@ import { db } from '$lib/server/db';
 import { coin, user, priceHistory, transaction } from '$lib/server/db/schema';
 import { eq, desc, and, gte, lt, sql } from 'drizzle-orm';
 import { timeToLocal } from '$lib/utils';
+import { heldSupply, isBotMarket, poolQuoteOnly } from '$lib/server/market-value';
 
 function getInitialWindowHours(timeframe: string): number {
     switch (timeframe) {
@@ -145,6 +146,9 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
                 poolCoinAmount: coin.poolCoinAmount,
                 poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount,
                 circulatingSupply: coin.circulatingSupply,
+                heldSupply,
+                isBotMarket,
+                poolQuoteOnly,
                 initialSupply: coin.initialSupply,
                 isListed: coin.isListed,
                 createdAt: coin.createdAt,
@@ -174,7 +178,7 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
             sinceDate = new Date(new Date(latestPriceTimestamp).getTime() - windowHours * 60 * 60 * 1000);
         }
 
-        const [rawPriceHistory, rawTransactions] = await Promise.all([
+        const [rawPriceHistory, rawTransactions] = coinData.poolQuoteOnly ? [[], []] : await Promise.all([
             db.select({ price: priceHistory.price, timestamp: priceHistory.timestamp })
                 .from(priceHistory)
                 .where(and(
@@ -224,6 +228,7 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
                 poolCoinAmountExact: coinData.poolCoinAmount,
                 poolBaseCurrencyAmountExact: coinData.poolBaseCurrencyAmount,
                 circulatingSupply: Number(coinData.circulatingSupply),
+                heldSupply: Number(coinData.heldSupply),
                 initialSupply: Number(coinData.initialSupply),
                 tradingUnlocksAt: coinData.tradingUnlocksAt,
                 isLocked: coinData.isLocked

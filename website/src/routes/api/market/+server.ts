@@ -2,6 +2,7 @@ import type { RequestEvent } from './$types';
 import { json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { coin, user } from '$lib/server/db/schema';
+import { isBotMarket, poolQuoteOnly } from '$lib/server/market-value';
 import { eq, desc, asc, like, ilike, and, gte, lte, between, or, count, sql } from 'drizzle-orm';
 
 const VALID_SORT_FIELDS = ['marketCap', 'currentPrice', 'change24h', 'volume24h', 'createdAt'];
@@ -131,12 +132,14 @@ export async function GET({ url }: Pick<RequestEvent, 'url'>) {
             volume24h: coin.volume24h,
             change24h: coin.change24h,
             createdAt: coin.createdAt,
-            creatorName: user.name
+            creatorName: user.name,
+            isBotMarket,
+            poolQuoteOnly
         })
             .from(coin)
             .leftJoin(user, eq(coin.creatorId, user.id))
             .where(whereCondition)
-            .orderBy(orderFn(sortColumn))
+            .orderBy(orderFn(sortColumn), asc(coin.id))
             .limit(limit)
             .offset((page - 1) * limit);
 
@@ -155,7 +158,9 @@ export async function GET({ url }: Pick<RequestEvent, 'url'>) {
             volume24h: Number(c.volume24h),
             change24h: Number(c.change24h),
             createdAt: c.createdAt,
-            creatorName: c.creatorName
+            creatorName: c.creatorName,
+            isBotMarket: c.isBotMarket,
+            poolQuoteOnly: c.poolQuoteOnly
         }));
 
         return json({

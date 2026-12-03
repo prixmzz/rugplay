@@ -145,10 +145,15 @@
 	<Card.Content class="relative">
 		{#if loading}
             <HoldersSkeleton />
-		{:else if !holdersData || holdersData.holders.length === 0}
+		{:else if !holdersData}
+			<p class="text-muted-foreground py-4 text-center text-sm">Holder data unavailable</p>
+		{:else if holdersData.holders.length === 0}
 			<div class="py-4 text-center">
 				<HugeiconsIcon icon={UserGroupIcon} class="text-muted-foreground mx-auto mb-2 h-8 w-8" />
-				<p class="text-muted-foreground text-sm">No holders found</p>
+				<p class="text-muted-foreground text-sm">No one currently holds this coin.</p>
+				{#if holdersData.poolInfo.coinAmount > 0 && holdersData.poolInfo.baseCurrencyAmount > 0}
+					<p class="text-muted-foreground mt-1 text-xs">The liquidity pool has tokens available to buy.</p>
+				{/if}
 			</div>
 		{:else}
 			<div class="space-y-3">

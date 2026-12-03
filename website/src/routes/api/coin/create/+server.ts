@@ -166,7 +166,7 @@ export async function POST({ request }) {
                 initialSupply: supply.toString(),
                 circulatingSupply: supply.toString(),
                 currentPrice: STARTING_PRICE.toString(),
-                marketCap: liquidityDeposit.toString(),
+                marketCap: userData.isBot ? '0' : liquidityDeposit.toString(),
                 poolCoinAmount: supply.toString(),
                 poolBaseCurrencyAmount: liquidityDeposit.toString(),
                 tradingUnlocksAt: new Date(Date.now() + 60 * 1000), // 1 minute from now

@@ -2,7 +2,7 @@ import type { RequestEvent } from './$types';
 import { error, json } from '@sveltejs/kit';
 import { db } from '$lib/server/db';
 import { coin, userPortfolio, user } from '$lib/server/db/schema';
-import { eq, desc } from 'drizzle-orm';
+import { and, eq, desc, gt } from 'drizzle-orm';
 import { validateSearchParams } from '$lib/utils/validation';
 import { parseTradeAmount, quoteSwap, tradeAmountNumber } from '$lib/utils/swap';
 
@@ -47,7 +47,7 @@ export async function GET({ params, url }: Pick<RequestEvent, 'params' | 'url'>)
             })
             .from(userPortfolio)
             .innerJoin(user, eq(userPortfolio.userId, user.id))
-            .where(eq(userPortfolio.coinId, coinData.id))
+            .where(and(eq(userPortfolio.coinId, coinData.id), gt(userPortfolio.quantity, '0')))
             .orderBy(desc(userPortfolio.quantity))
             .limit(limit);
 

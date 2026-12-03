@@ -8,6 +8,8 @@ export interface CoinData {
 	change24h: number;
 	createdAt: string;
 	creatorName: string | null;
+	isBotMarket?: boolean;
+	poolQuoteOnly?: boolean;
 }
 
 export interface MarketFilters {
