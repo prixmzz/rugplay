@@ -5,8 +5,6 @@ WORKDIR /app
 ENV NODE_ENV="production"
 
 FROM base-node AS build-main
-ARG PUBLIC_WEBSOCKET_URL
-ENV PUBLIC_WEBSOCKET_URL=${PUBLIC_WEBSOCKET_URL}
 RUN apt-get update -qq && \
     apt-get install --no-install-recommends -y \
     build-essential \
@@ -20,6 +18,9 @@ COPY website/package.json website/package-lock.json* ./
 # Install dependencies with platform-specific binaries
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --include=dev --platform=linux --arch=x64
+
+ARG PUBLIC_WEBSOCKET_URL
+ENV PUBLIC_WEBSOCKET_URL=${PUBLIC_WEBSOCKET_URL}
 
 # Copy the rest of the application
 COPY website/. .

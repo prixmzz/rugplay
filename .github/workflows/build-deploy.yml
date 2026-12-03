@@ -1,0 +1,97 @@
+name: Build and deploy containers
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .dockerignore
+      - Dockerfile
+      - docker-compose.coolify.yml
+      - website/**
+      - .github/workflows/build-deploy.yml
+  workflow_dispatch:
+
+concurrency:
+  group: rugplay-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Require PUBLIC_WEBSOCKET_URL
+        env:
+          PUBLIC_WEBSOCKET_URL: ${{ vars.PUBLIC_WEBSOCKET_URL }}
+        run: |
+          if [ -z "$PUBLIC_WEBSOCKET_URL" ]; then
+            echo "::error::Set the PUBLIC_WEBSOCKET_URL repository variable."
+            exit 1
+          fi
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: production-main
+          push: true
+          build-args: |
+            PUBLIC_WEBSOCKET_URL=${{ vars.PUBLIC_WEBSOCKET_URL }}
+            APP_PORT=${{ vars.APP_PORT || '3000' }}
+          tags: |
+            ghcr.io/prixmzz/rugplay-app:latest
+            ghcr.io/prixmzz/rugplay-app:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=rugplay-app
+          cache-to: type=gha,mode=max,scope=rugplay-app
+
+  build-websocket:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          target: production-websocket
+          push: true
+          tags: |
+            ghcr.io/prixmzz/rugplay-websocket:latest
+            ghcr.io/prixmzz/rugplay-websocket:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          cache-from: type=gha,scope=rugplay-websocket
+          cache-to: type=gha,mode=max,scope=rugplay-websocket
+
+  deploy:
+    needs:
+      - build-app
+      - build-websocket
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Coolify deployment
+        env:
+          COOLIFY_DEPLOY_HOOK: ${{ secrets.COOLIFY_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$COOLIFY_DEPLOY_HOOK" ]; then
+            echo "COOLIFY_DEPLOY_HOOK is not set; images were published without triggering a deployment."
+            exit 0
+          fi
+          curl --fail --silent --show-error --output /dev/null "$COOLIFY_DEPLOY_HOOK"

@@ -117,21 +117,18 @@ The host's `cloudflared` process can reach the published loopback ports; no inbo
 
 ### Deploying with Coolify
 
-Use the dedicated [`docker-compose.coolify.yml`](docker-compose.coolify.yml) file. It leaves HTTP routing to Coolify's proxy, so it does not bind ports 80/443 or require Caddy.
+Use the dedicated [`docker-compose.coolify.yml`](docker-compose.coolify.yml) file. GitHub Actions builds and publishes the app images to GHCR; Coolify pulls those images instead of compiling the app on the deployment server. The workflow builds the app and WebSocket images in parallel and caches Docker build layers.
 
-1. In Coolify, create a Docker Compose application from this Git repository. Set the base directory to `/` and the Compose file to `docker-compose.coolify.yml`. Enable automatic deployments for your branch.
-2. Provide PostgreSQL and Redis externally; this Compose file does not create either service. Add the environment variables declared in the Compose file in Coolify's **Environment Variables** page. Set `DATABASE_URL` and `REDIS_URL` to the connection URLs for your external services, reachable from the app containers. Use the other application credentials from `website/.env.example`.
-   - Set `PORT` to the app's internal listening port (defaults to `3000`); the app listens on that port and the Compose service exposes it to Coolify's proxy.
+1. In Coolify, create a Docker Compose application from this Git repository. Set the base directory to `/` and the Compose file to `docker-compose.coolify.yml`. Disable Coolify's automatic Git deployment; the workflow triggers deployment only after both images have been published.
+2. Provide PostgreSQL and Redis externally; this Compose file does not create either service. In Coolify's **Environment Variables** page, set `DATABASE_URL` and `REDIS_URL` to connection URLs reachable from the app containers. Add the other application credentials from `website/.env.example`.
+   - `PORT` is the app's internal listening port (default `3000`); set the app domain's internal port to the same value. `APP_HOST_PORT` and `WEBSOCKET_HOST_PORT` publish loopback host ports `4821` and `4822` by default, forwarding to container ports `3000` and `8080`. Override those host ports if needed. They bind to `127.0.0.1`, not public interfaces.
    - Mark credentials and secrets as secret variables in Coolify. `OPENROUTER_API_KEY` is optional.
-3. Configure the Discord callback URL as `https://your-domain.com/api/auth/callback/discord`.
-4. In **Domains**, route `https://your-domain.com` to service `app`, setting its internal port to the value of `PORT` (or `3000`), and `https://ws.your-domain.com` to service `websocket` on port `8080`. In the environment variables, set `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com`.
-5. Deploy once in Coolify. After that, push changes to the connected branch to trigger automatic deployments. The one-command redeploy is:
+3. In the GitHub repository's **Settings → Secrets and variables → Actions**, add the `PUBLIC_WEBSOCKET_URL` repository variable with the same value used in Coolify. If `PORT` is not `3000`, also add `APP_PORT` with that port.
+4. Push to `main` to run the workflow. On its first run, leave `COOLIFY_DEPLOY_HOOK` unset so the workflow only publishes the images. Then make the `rugplay-app` and `rugplay-websocket` GHCR packages public, or configure GHCR pull credentials in Coolify. Deploy once manually in Coolify to verify the images can be pulled.
+5. To deploy automatically after future builds, add the app's Coolify deploy webhook URL as the `COOLIFY_DEPLOY_HOOK` repository secret in GitHub Actions. Future pushes to `main` build both images, publish them, then trigger Coolify. Without this secret, deploy manually after the workflow finishes.
+6. Configure the Discord callback URL as `https://your-domain.com/api/auth/callback/discord`. In Coolify **Domains**, route `https://your-domain.com` to service `app` on its `PORT` and `https://ws.your-domain.com` to service `websocket` on port `8080`. Set `PUBLIC_BETTER_AUTH_URL=https://your-domain.com` and `PUBLIC_WEBSOCKET_URL=wss://ws.your-domain.com` in Coolify.
 
-   ```bash
-   git push origin main
-   ```
-
-Change `main` if Coolify is configured to deploy a different branch. PostgreSQL and Redis data remain managed by your external services.
+The workflow currently builds from `main`. PostgreSQL and Redis data remain managed by your external services.
 
 ### Granting Admin Access
 

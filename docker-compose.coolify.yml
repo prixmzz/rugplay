@@ -1,14 +1,9 @@
 services:
   app:
-    build:
-      context: .
-      target: production-main
-      dockerfile: Dockerfile
-      args:
-        APP_PORT: ${PORT:-3000}
-        PUBLIC_WEBSOCKET_URL: ${PUBLIC_WEBSOCKET_URL:?Set PUBLIC_WEBSOCKET_URL in Coolify}
-    expose:
-      - "${PORT:-3000}"
+    image: ghcr.io/prixmzz/rugplay-app:latest
+    pull_policy: always
+    ports:
+      - "127.0.0.1:${APP_HOST_PORT:-4821}:${PORT:-3000}"
     depends_on:
       websocket:
         condition: service_started
@@ -33,12 +28,10 @@ services:
     restart: unless-stopped
 
   websocket:
-    build:
-      context: .
-      target: production-websocket
-      dockerfile: Dockerfile
-    expose:
-      - "8080"
+    image: ghcr.io/prixmzz/rugplay-websocket:latest
+    pull_policy: always
+    ports:
+      - "127.0.0.1:${WEBSOCKET_HOST_PORT:-4822}:8080"
     environment:
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL in Coolify}
     restart: unless-stopped
