@@ -30,8 +30,6 @@
 	let marketDataOpen = $state(false);
 	let coinDetailsOpen = $state(false);
 	let holdersOpen = $state(false);
-	let hopiumOpen = $state(false);
-	let hopiumDetailsOpen = $state(false);
 	let rateLimitingOpen = $state(false);
 	let errorResponsesOpen = $state(false);
 
@@ -438,162 +436,6 @@
 					</Collapsible.Content>
 				</Collapsible.Root>
 
-				<!-- Hopium Questions Endpoint -->
-				<Collapsible.Root bind:open={hopiumOpen}>
-					<Collapsible.Trigger class="flex w-full items-center justify-between rounded-lg border p-4 hover:bg-muted/50">
-						<div class="text-left">
-							<h3 class="text-lg font-semibold">Get Prediction Markets (Hopium)</h3>
-							<p class="text-muted-foreground text-sm">GET /api/v1/hopium</p>
-						</div>
-						{#if hopiumOpen}
-							<HugeiconsIcon icon={ArrowDown01Icon} class="h-4 w-4" />
-						{:else}
-							<HugeiconsIcon icon={ArrowRight01Icon} class="h-4 w-4" />
-						{/if}
-					</Collapsible.Trigger>
-					<Collapsible.Content class="space-y-3 p-4">
-						<p class="text-muted-foreground text-sm">
-							Returns prediction market questions with pagination and filtering options.
-						</p>
-						<div class="space-y-2">
-							<h4 class="font-medium">Endpoint</h4>
-							<Codeblock text="GET https://rugplay.com/api/v1/hopium" displayOnly={true} />
-						</div>
-						<div class="space-y-2">
-							<h4 class="font-medium">Query Parameters</h4>
-							<div class="rounded-md border p-3">
-								<div class="space-y-1 text-sm">
-									<div><code class="bg-muted rounded px-1">status</code> - Filter by status: ACTIVE, RESOLVED, CANCELLED, ALL (default: ACTIVE)</div>
-									<div><code class="bg-muted rounded px-1">page</code> - Page number (default: 1)</div>
-									<div><code class="bg-muted rounded px-1">limit</code> - Items per page, max 100 (default: 20)</div>
-								</div>
-							</div>
-						</div>
-						<div class="space-y-2">
-							<h4 class="font-medium">Example Response</h4>
-							<Codeblock
-								text={`{
-  "questions": [
-    {
-      "id": 101,
-      "question": "will elon musk tweet about rugplay?",
-      "status": "ACTIVE",
-      "resolutionDate": "2025-07-25T10:39:19.612Z",
-      "totalAmount": 4007.76,
-      "yesAmount": 3634.65,
-      "noAmount": 373.11,
-      "yesPercentage": 90.69,
-      "noPercentage": 9.31,
-      "createdAt": "2025-06-25T10:39:19.613Z",
-      "resolvedAt": null,
-      "requiresWebSearch": true,
-      "aiResolution": null,
-      "creator": {
-        "id": 3873,
-        "name": "Eliaz",
-        "username": "eluskulus",
-        "image": "avatars/102644133851219200932.png"
-      },
-      "userBets": null
-    }
-  ],
-  "total": 150,
-  "page": 1,
-  "limit": 20,
-  "totalPages": 8
-}`}
-								displayOnly={true}
-							/>
-						</div>
-					</Collapsible.Content>
-				</Collapsible.Root>
-
-				<!-- Hopium Question Details Endpoint -->
-				<Collapsible.Root bind:open={hopiumDetailsOpen}>
-					<Collapsible.Trigger class="flex w-full items-center justify-between rounded-lg border p-4 hover:bg-muted/50">
-						<div class="text-left">
-							<h3 class="text-lg font-semibold">Get Prediction Market Details</h3>
-							<p class="text-muted-foreground text-sm">GET /api/v1/hopium/&lbrace;question_id&rbrace;</p>
-						</div>
-						{#if hopiumDetailsOpen}
-							<HugeiconsIcon icon={ArrowDown01Icon} class="h-4 w-4" />
-						{:else}
-							<HugeiconsIcon icon={ArrowRight01Icon} class="h-4 w-4" />
-						{/if}
-					</Collapsible.Trigger>
-					<Collapsible.Content class="space-y-3 p-4">
-						<p class="text-muted-foreground text-sm">
-							Returns detailed information about a specific prediction market question including recent bets and probability history.
-						</p>
-						<div class="space-y-2">
-							<h4 class="font-medium">Endpoint</h4>
-							<Codeblock text="GET https://rugplay.com/api/v1/hopium/&lbrace;question_id&rbrace;" displayOnly={true} />
-						</div>
-						<div class="space-y-2">
-							<h4 class="font-medium">Parameters</h4>
-							<div class="rounded-md border p-3">
-								<div class="space-y-1 text-sm">
-									<div><code class="bg-muted rounded px-1">question_id</code> - Question ID (e.g., 101)</div>
-								</div>
-							</div>
-						</div>
-						<div class="space-y-2">
-							<h4 class="font-medium">Example Response</h4>
-							<Codeblock
-								text={`{
-  "question": {
-    "id": 101,
-    "question": "will elon musk tweet about rugplay?",
-    "status": "ACTIVE",
-    "resolutionDate": "2025-07-25T10:39:19.612Z",
-    "totalAmount": 4007.76,
-    "yesAmount": 3634.65,
-    "noAmount": 373.11,
-    "yesPercentage": 90.69,
-    "noPercentage": 9.31,
-    "createdAt": "2025-06-25T10:39:19.613Z",
-    "resolvedAt": null,
-    "requiresWebSearch": true,
-    "aiResolution": null,
-    "creator": {
-      "id": 3873,
-      "name": "Eliaz",
-      "username": "eluskulus",
-      "image": "avatars/102644133851219200932.png"
-    },
-    "userBets": null,
-    "recentBets": [
-      {
-        "id": 8066,
-        "side": true,
-        "amount": 3.84,
-        "createdAt": "2025-06-25T14:59:54.201Z",
-        "user": {
-          "id": 5332,
-          "name": "Spam email inhaler",
-          "username": "sunny_tiger7616",
-          "image": "avatars/111376429189149628011.webp"
-        }
-      }
-    ]
-  },
-  "probabilityHistory": [
-    {
-      "time": 1750805760,
-      "value": 50.0
-    },
-    {
-      "time": 1750805820,
-      "value": 65.2
-    }
-  ]
-}`}
-							displayOnly={true}
-							/>
-						</div>
-					</Collapsible.Content>
-				</Collapsible.Root>
-
 				<!-- Rate Limiting -->
 				<Collapsible.Root bind:open={rateLimitingOpen}>
 					<Collapsible.Trigger class="flex w-full items-center justify-between rounded-lg border p-4 hover:bg-muted/50">
@@ -632,7 +474,7 @@
 							<div class="space-y-2 text-sm">
 								<div>• <code class="bg-muted rounded px-1">400</code> - Bad Request (invalid parameters)</div>
 								<div>• <code class="bg-muted rounded px-1">401</code> - Unauthorized (invalid or missing API key)</div>
-								<div>• <code class="bg-muted rounded px-1">404</code> - Not Found (coin/question doesn't exist)</div>
+								<div>• <code class="bg-muted rounded px-1">404</code> - Not Found (resource doesn't exist)</div>
 								<div>• <code class="bg-muted rounded px-1">429</code> - Too Many Requests (rate limit exceeded)</div>
 								<div>• <code class="bg-muted rounded px-1">500</code> - Internal Server Error</div>
 							</div>

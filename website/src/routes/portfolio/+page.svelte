@@ -341,7 +341,7 @@
 						</Card.Title>
 					</Card.Header>
 					<Card.Content>
-						<p class="text-3xl font-bold">{formatValue(totalPortfolioValue)}</p>
+						<p class="text-3xl font-bold">{formatValue(totalPortfolioValue, true)}</p>
 					</Card.Content>
 				</Card.Root>
 
@@ -374,7 +374,7 @@
 						</Card.Title>
 					</Card.Header>
 					<Card.Content class="px-4 sm:px-6">
-						<p class="text-2xl font-bold sm:text-3xl">{formatValue(portfolioData?.totalCoinValue || 0)}</p>
+						<p class="text-2xl font-bold sm:text-3xl">{formatValue(portfolioData?.totalCoinValue || 0, true)}</p>
 						<p class="text-muted-foreground text-xs">
 							{portfolioData?.coinHoldings.length || 0} positions
 						</p>

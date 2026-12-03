@@ -3,7 +3,7 @@ import { db } from '$lib/server/db';
 import { userAchievement } from '$lib/server/db/schema';
 import { eq } from 'drizzle-orm';
 import { auth } from '$lib/auth';
-import { ACHIEVEMENTS, ACHIEVEMENT_CATEGORIES } from '$lib/data/achievements';
+import { ACHIEVEMENTS, ACHIEVEMENTS_MAP, ACHIEVEMENT_CATEGORIES } from '$lib/data/achievements';
 import { getAchievementProgress, checkAndAwardAchievements } from '$lib/server/achievements';
 
 export async function GET({ request }) {
@@ -24,7 +24,10 @@ export async function GET({ request }) {
 		getAchievementProgress(userId),
 	]);
 
-	const unlockedMap = new Map(unlocked.map((u) => [u.achievementId, u]));
+	const activeUnlocked = unlocked.filter((entry) =>
+		Object.prototype.hasOwnProperty.call(ACHIEVEMENTS_MAP, entry.achievementId)
+	);
+	const unlockedMap = new Map(activeUnlocked.map((u) => [u.achievementId, u]));
 
 	const achievements = ACHIEVEMENTS.map((a) => {
 		const entry = unlockedMap.get(a.id);
@@ -37,7 +40,7 @@ export async function GET({ request }) {
 		};
 	});
 
-	const unclaimedCount = unlocked.filter((u) => !u.claimed).length;
+	const unclaimedCount = activeUnlocked.filter((u) => !u.claimed).length;
 
-	return json({ achievements, unlockedCount: unlocked.length, unclaimedCount });
+	return json({ achievements, unlockedCount: activeUnlocked.length, unclaimedCount });
 }

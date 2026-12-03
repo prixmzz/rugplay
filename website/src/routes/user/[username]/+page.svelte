@@ -31,7 +31,7 @@
 		Briefcase01Icon
 	} from '@hugeicons/core-free-icons';
 	import SendMoneyModal from '$lib/components/self/SendMoneyModal.svelte';
-	import AdminUserBalanceDialog from '$lib/components/self/AdminUserBalanceDialog.svelte';
+	import AdminUserManageDialog from '$lib/components/self/AdminUserManageDialog.svelte';
 	import PlayerListDialog from '$lib/components/self/PlayerListDialog.svelte';
 	import { FOLLOW_LIST_LIMIT } from '$lib/data/constants';
 	import { fetchPortfolioData, fetchPortfolioSummary } from '$lib/stores/portfolio-data';
@@ -90,7 +90,7 @@
 		}
 	}
 	let sendMoneyOpen = $state(false);
-	let adminBalanceOpen = $state(false);
+	let adminManageOpen = $state(false);
 	let linkCopied = $state(false);
 
 	async function loadRelationship() {
@@ -602,11 +602,10 @@
 	/>
 {/if}
 {#if $USER_DATA?.isAdmin && profileData?.profile}
-	<AdminUserBalanceDialog
-		bind:open={adminBalanceOpen}
+	<AdminUserManageDialog
+		bind:open={adminManageOpen}
 		userId={profileData.profile.id}
 		username={profileData.profile.username}
-		balance={Number(profileData.stats?.baseCurrencyBalance ?? 0)}
 		onSuccess={async () => {
 			await fetchProfileData();
 			if (isOwnProfile) await fetchPortfolioSummary();
@@ -688,9 +687,9 @@
 								variant="outline"
 								size="sm"
 								class="h-8"
-								onclick={() => (adminBalanceOpen = true)}
+								onclick={() => (adminManageOpen = true)}
 							>
-								Manage balance
+								Manage user
 							</Button>
 						{/if}
 						{#if $USER_DATA && !isOwnProfile}
@@ -759,7 +758,7 @@
 						<HugeiconsIcon icon={Wallet01Icon} class="text-muted-foreground h-4 w-4 shrink-0" />
 					</div>
 					<div class="mt-1 text-xl font-bold sm:text-2xl">
-						{formatValue(totalPortfolioValue)}
+						{formatValue(totalPortfolioValue, true)}
 					</div>
 					<p class="text-muted-foreground text-xs">{profileData.stats.holdingsCount} holdings</p>
 				</Card.Content>

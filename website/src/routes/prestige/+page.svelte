@@ -156,7 +156,7 @@
 						{#if holdingsValue > 0}
 							<li>All coin holdings worth {formatValue(holdingsValue)}</li>
 						{/if}
-						<li>Total portfolio value: {formatValue(totalValue)}</li>
+						<li>Total portfolio value: {formatValue(totalValue, true)}</li>
 					</ul>
 					<strong class="mt-2 block text-green-600">You will gain:</strong>
 					<ul class="mt-1 list-disc space-y-1 pl-4">

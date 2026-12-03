@@ -5,7 +5,7 @@ import { resolveQuestion, getRugplayData } from '$lib/server/ai';
 import { createNotification } from '$lib/server/notification';
 import { formatValue } from '$lib/utils';
 
-export async function resolveExpiredQuestions() {
+export async function resolveLegacyQuestions() {
     const now = new Date();
 
     try {
@@ -24,7 +24,7 @@ export async function resolveExpiredQuestions() {
                 isNull(predictionQuestion.aiResolution)
             ));
 
-        console.log(`Found ${expiredQuestions.length} questions to resolve`);
+        console.log(`Found ${expiredQuestions.length} legacy questions to resolve`);
 
         for (const question of expiredQuestions) {
             try {
@@ -113,7 +113,7 @@ export async function resolveExpiredQuestions() {
                                 'HOPIUM',
                                 title,
                                 message,
-                                `/hopium/${question.id}`
+                                '/notifications'
                             ));
                         }
                     });
@@ -211,7 +211,7 @@ export async function resolveExpiredQuestions() {
                             'HOPIUM',
                             title,
                             message,
-                            `/hopium/${question.id}`
+                            '/notifications'
                         ));
                     }
                 });

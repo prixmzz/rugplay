@@ -1,6 +1,6 @@
 import { auth } from "$lib/auth";
 import { env as privateEnv } from '$env/dynamic/private';
-import { resolveExpiredQuestions, processAccountDeletions, cleanupExpiredSessions } from "$lib/server/job";
+import { resolveLegacyQuestions, processAccountDeletions, cleanupExpiredSessions } from "$lib/server/job";
 import { rolloverSeasons } from "$lib/server/seasons";
 import { runBotTick } from "$lib/server/bot-runtime";
 import { svelteKitHandler } from "better-auth/svelte-kit";
@@ -56,7 +56,7 @@ async function initializeScheduler() {
     if (building) return;
 
     try {
-        const lockKey = 'hopium:scheduler';
+        const lockKey = 'rugplay:scheduler';
         const lockValue = `${process.pid}-${Date.now()}`;
         const lockTTL = 300; // 5 minutes
 
@@ -91,13 +91,13 @@ async function initializeScheduler() {
                 }
             }, (lockTTL / 2) * 1000); // Renew at half the TTL
 
-            resolveExpiredQuestions().catch(console.error);
+            resolveLegacyQuestions().catch(console.error);
             processAccountDeletions().catch(console.error);
             rolloverSeasons().catch(console.error);
             cleanupExpiredSessions().catch(console.error);
 
             const schedulerInterval = setInterval(() => {
-                resolveExpiredQuestions().catch(console.error);
+                resolveLegacyQuestions().catch(console.error);
                 processAccountDeletions().catch(console.error);
                 rolloverSeasons().catch(console.error);
                 cleanupExpiredSessions().catch(console.error);
@@ -114,7 +114,7 @@ async function initializeScheduler() {
                     console.error('Bot scheduler tick failed:', error);
                 });
                 tickBots();
-                botInterval = setInterval(tickBots, 60 * 1000);
+                botInterval = setInterval(tickBots, 15 * 1000);
             }
 
             // Cleanup on process exit

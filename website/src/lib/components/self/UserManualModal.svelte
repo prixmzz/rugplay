@@ -102,14 +102,6 @@
             image: '/tips/market.avif'
 		},
 		{
-			id: 10,
-			title: 'Hopium - Prediction Markets',
-			description:
-'Hopium lets you predict on yes/no questions about the future. AI automatically resolves questions based on real-world data. Test your prediction skills and earn from correct forecasts. Hold $100,000 in cash to create your own Hopium question :)',
-			icon: Target01Icon,
-            image: '/tips/hopium.avif'
-		},
-		{
 			id: 11,
 			title: 'Arcade Games',
 			description:

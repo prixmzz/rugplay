@@ -6,8 +6,6 @@ import {
 	coin,
 	userPortfolio,
 	comment,
-	predictionQuestion,
-	predictionBet,
 	userInventory,
 	seasonParticipant,
 	seasonTrophy
@@ -406,28 +404,6 @@ async function checkAchievement(
 		case 'prestige_5':
 			return (ctx.newPrestigeLevel ?? 0) >= 5;
 
-		// HOPIUM
-		case 'first_bet':
-			return true; // if checking hopium category from bet, user just bet
-
-		case 'create_10_questions': {
-			const [result] = await db
-				.select({ cnt: count() })
-				.from(predictionQuestion)
-				.where(eq(predictionQuestion.creatorId, userId));
-			return Number(result.cnt) >= 10;
-		}
-
-		case 'win_10_bets':
-		case 'win_50_bets': {
-			const threshold = achievementId === 'win_10_bets' ? 10 : 50;
-			const [result] = await db
-				.select({ cnt: count() })
-				.from(predictionBet)
-				.where(and(eq(predictionBet.userId, userId), gt(predictionBet.actualWinnings, '0')));
-			return Number(result.cnt) >= threshold;
-		}
-
 		// SOCIAL
 		case 'comments_25': {
 			const [result] = await db
@@ -763,20 +739,6 @@ export async function getAchievementProgress(userId: number): Promise<Record<str
 		const coins = Number(coinCount?.cnt ?? 0);
 		progress['create_5'] = coins;
 		progress['create_25'] = coins;
-
-		const [questionCount] = await db
-			.select({ cnt: count() })
-			.from(predictionQuestion)
-			.where(eq(predictionQuestion.creatorId, userId));
-		progress['create_10_questions'] = Number(questionCount?.cnt ?? 0);
-
-		const [betWins] = await db
-			.select({ cnt: count() })
-			.from(predictionBet)
-			.where(and(eq(predictionBet.userId, userId), gt(predictionBet.actualWinnings, '0')));
-		const betsWon = Number(betWins?.cnt ?? 0);
-		progress['win_10_bets'] = betsWon;
-		progress['win_50_bets'] = betsWon;
 
 		const [commentCount] = await db
 			.select({ cnt: count() })

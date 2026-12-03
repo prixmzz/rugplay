@@ -3,6 +3,7 @@ import { db } from '$lib/server/db';
 import { userAchievement } from '$lib/server/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { auth } from '$lib/auth';
+import { ACHIEVEMENTS_MAP } from '$lib/data/achievements';
 
 export async function GET({ request }) {
 	const session = await auth.api.getSession({ headers: request.headers });
@@ -16,5 +17,9 @@ export async function GET({ request }) {
 		.from(userAchievement)
 		.where(and(eq(userAchievement.userId, userId), eq(userAchievement.claimed, false)));
 
-	return json({ count: unclaimed.length });
+	return json({
+		count: unclaimed.filter((entry) =>
+			Object.prototype.hasOwnProperty.call(ACHIEVEMENTS_MAP, entry.achievementId)
+		).length
+	});
 }

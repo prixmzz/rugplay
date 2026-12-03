@@ -158,6 +158,9 @@
 													<span class="max-w-[120px] truncate text-xs sm:max-w-[200px] sm:text-sm"
 														>@{trade.username}</span
 													>
+													{#if trade.isBot}
+														<span class="rounded border px-1 py-0.5 text-[9px] leading-none">BOT</span>
+													{/if}
 												</div>
 											</HoverCard.Trigger>
 											<HoverCard.Content class="w-80" side="top" sideOffset={3}>

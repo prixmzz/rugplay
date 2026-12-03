@@ -131,7 +131,7 @@
 								Portfolio
 							</span>
 							<span class="font-mono text-sm font-medium">
-								{formatValue(stats.totalPortfolioValue)}
+								{formatValue(stats.totalPortfolioValue, true)}
 							</span>
 						</div>
 

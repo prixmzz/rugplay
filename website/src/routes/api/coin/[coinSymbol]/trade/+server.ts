@@ -45,7 +45,8 @@ export async function POST({ params, request }) {
         const [userData] = await tx.select({
             baseCurrencyBalance: user.baseCurrencyBalance,
             username: user.username,
-            image: user.image
+            image: user.image,
+            isBot: user.isBot
         }).from(user).where(eq(user.id, userId)).for('update').limit(1);
 
         if (!userData) {
@@ -209,6 +210,7 @@ export async function POST({ params, request }) {
                 type: 'BUY' as const,
                 username: userData.username,
                 userImage: userData.image || '',
+                isBot: userData.isBot,
                 amount: coinsBought,
                 coinSymbol: normalizedSymbol,
                 coinName: coinData.name,
@@ -312,6 +314,7 @@ export async function POST({ params, request }) {
                 type: 'SELL' as const,
                 username: userData.username,
                 userImage: userData.image || '',
+                isBot: userData.isBot,
                 amount: amount,
                 coinSymbol: normalizedSymbol,
                 coinName: coinData.name,
@@ -342,7 +345,7 @@ export async function POST({ params, request }) {
 
     redis.publish(`prices:${normalizedSymbol}`, JSON.stringify(txResult.priceUpdateData)).catch(console.error);
     redis.publish('trades:all', JSON.stringify({ type: 'all-trades', data: txResult.tradeData })).catch(console.error);
-    if (txResult.totalCost >= 1000) {
+    if (txResult.totalCost >= 1000 || txResult.tradeData.isBot) {
         redis.publish('trades:large', JSON.stringify({ type: 'live-trade', data: txResult.tradeData })).catch(console.error);
     }
 

@@ -7,7 +7,6 @@ export type AchievementCategory =
 	| 'arcade'
 	| 'streaks'
 	| 'prestige'
-	| 'hopium'
 	| 'social'
 	| 'shop'
 	| 'special'
@@ -46,7 +45,6 @@ export const CATEGORY_LABEL: Record<AchievementCategory, string> = {
 	arcade: 'Arcade',
 	streaks: 'Daily Rewards & Streaks',
 	prestige: 'Prestige',
-	hopium: 'Hopium',
 	social: 'Social',
 	shop: 'Shop & Cosmetics',
 	special: 'Special',
@@ -110,12 +108,6 @@ export const ACHIEVEMENTS: AchievementDef[] = [
 	{ id: 'prestige_3', name: 'Grindset', description: 'Reach Prestige III', icon: 'scroll.png', difficulty: 'hard', cashReward: 15000, gemReward: 50, category: 'prestige', targetValue: 3 },
 	{ id: 'prestige_5', name: 'Ascended', description: 'Reach Prestige V (max prestige)', icon: 'green_diamond.png', difficulty: 'legendary', cashReward: 50000, gemReward: 200, category: 'prestige', targetValue: 5 },
 
-	// HOPIUM (4)
-	{ id: 'first_bet', name: 'Crystal Ball', description: 'Place your first Hopium bet', icon: 'balloon.png', difficulty: 'easy', cashReward: 1000, gemReward: 5, category: 'hopium' },
-	{ id: 'create_10_questions', name: 'Question Master', description: 'Create 10 Hopium questions', icon: 'pencil.png', difficulty: 'medium', cashReward: 5000, gemReward: 25, category: 'hopium', targetValue: 10 },
-	{ id: 'win_10_bets', name: 'Oracle', description: 'Win 10 Hopium bets', icon: 'book.png', difficulty: 'medium', cashReward: 10000, gemReward: 25, category: 'hopium', targetValue: 10 },
-	{ id: 'win_50_bets', name: 'Prophet', description: 'Win 50 Hopium bets', icon: 'key.png', difficulty: 'legendary', cashReward: 50000, gemReward: 150, category: 'hopium', targetValue: 50 },
-
 	// SOCIAL (7)
 	{ id: 'comments_25', name: 'Socialite', description: 'Post 25 comments on coin pages', icon: 'locationpin.png', difficulty: 'medium', cashReward: 5000, gemReward: 15, category: 'social', targetValue: 25 },
 	{ id: 'comments_50', name: 'Yapper', description: 'Write 50 comments in total', icon: 'chat.png', difficulty: 'medium', cashReward: 7500, gemReward: 15, category: 'social', targetValue: 50 },
@@ -150,5 +142,5 @@ export const ACHIEVEMENTS_MAP: Record<string, AchievementDef> = Object.fromEntri
 );
 
 export const ACHIEVEMENT_CATEGORIES: AchievementCategory[] = [
-	'trading', 'wealth', 'creation', 'arcade', 'streaks', 'prestige', 'hopium', 'social', 'shop', 'special', 'season',
+	'trading', 'wealth', 'creation', 'arcade', 'streaks', 'prestige', 'social', 'shop', 'special', 'season',
 ];

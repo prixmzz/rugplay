@@ -1,7 +1,7 @@
 import { error, isHttpError, json } from '@sveltejs/kit';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { coin, priceHistory } from '$lib/server/db/schema';
+import { coin, priceHistory, user } from '$lib/server/db/schema';
 import { requireAdmin } from '$lib/server/admin';
 import { MAX_FILE_SIZE } from '$lib/data/constants';
 import { calculate24hMetrics } from '$lib/server/amm';
@@ -25,6 +25,132 @@ function readBoolean(formData: FormData, key: string): boolean {
 	throw error(400, `Invalid ${key} value`);
 }
 
+interface AdminCoinFields {
+	symbol: string;
+	creatorId: number | null;
+	initialSupply: string;
+	circulatingSupply: string;
+	marketCap: string;
+	volume24h: string;
+	change24h: string;
+	poolCoinAmount: string;
+	poolBaseCurrencyAmount: string;
+	icon: string | null;
+	isLocked: boolean;
+	tradingUnlocksAt: Date | null;
+}
+
+function parseCoinFields(formData: FormData): AdminCoinFields | null {
+	const value = formData.get('coinFields');
+	if (value === null) return null;
+	if (typeof value !== 'string') throw error(400, 'Invalid coin fields');
+
+	let fields: Record<string, unknown>;
+	try {
+		const parsed: unknown = JSON.parse(value);
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			throw new Error('Expected object');
+		}
+		fields = parsed as Record<string, unknown>;
+	} catch {
+		throw error(400, 'Invalid coin fields');
+	}
+
+	const allowed = new Set([
+		'symbol',
+		'creatorId',
+		'initialSupply',
+		'circulatingSupply',
+		'marketCap',
+		'volume24h',
+		'change24h',
+		'poolCoinAmount',
+		'poolBaseCurrencyAmount',
+		'icon',
+		'isLocked',
+		'tradingUnlocksAt'
+	]);
+	if (Object.keys(fields).some((field) => !allowed.has(field))) {
+		throw error(400, 'Coin fields contain an unsupported property');
+	}
+
+	const readString = (key: string, pattern: RegExp, allowNegative = false): string => {
+		const field = fields[key];
+		const regex = allowNegative ? new RegExp(`^-?${pattern.source.slice(1)}`) : pattern;
+		if (typeof field !== 'string' || !regex.test(field) || !Number.isFinite(Number(field))) {
+			throw error(400, `Invalid ${key}`);
+		}
+		return field;
+	};
+	const readDecimal = (key: string, scale: number, allowNegative = false): string => {
+		const pattern =
+			scale === 4
+				? /^\d{1,10}(?:\.\d{1,4})?$/
+				: scale === 2
+					? /^\d{1,40}(?:\.\d{1,2})?$/
+					: /^\d{1,22}(?:\.\d{1,8})?$/;
+		const parsed = readString(key, pattern, allowNegative);
+		if (!allowNegative && Number(parsed) < 0) throw error(400, `${key} cannot be negative`);
+		return parsed;
+	};
+
+	const symbol = fields.symbol;
+	if (typeof symbol !== 'string' || !/^[A-Z0-9]{2,10}$/.test(symbol)) {
+		throw error(400, 'Symbol must be 2-10 uppercase letters or numbers');
+	}
+	const creatorValue = fields.creatorId;
+	let creatorId: number | null = null;
+	if (creatorValue !== null) {
+		if (
+			typeof creatorValue !== 'string' ||
+			!/^\d+$/.test(creatorValue) ||
+			!Number.isSafeInteger(Number(creatorValue)) ||
+			Number(creatorValue) <= 0
+		) {
+			throw error(400, 'Creator ID must be a positive user ID or empty');
+		}
+		creatorId = Number(creatorValue);
+	}
+	const iconValue = fields.icon;
+	if (
+		iconValue !== null &&
+		(typeof iconValue !== 'string' ||
+			iconValue.length > 2048 ||
+			(!/^https:\/\//i.test(iconValue) &&
+				!(iconValue.startsWith('/') && !iconValue.startsWith('//') && !iconValue.includes('..')) &&
+				!/^coins\/[A-Za-z0-9._/-]+$/.test(iconValue)))
+	) {
+		throw error(400, 'Icon must be a local path, stored coin icon key, HTTPS URL, or empty');
+	}
+	if (typeof fields.isLocked !== 'boolean') throw error(400, 'Invalid trading lock status');
+
+	let tradingUnlocksAt: Date | null = null;
+	if (fields.tradingUnlocksAt !== null) {
+		if (
+			typeof fields.tradingUnlocksAt !== 'string' ||
+			!Number.isFinite(Date.parse(fields.tradingUnlocksAt))
+		) {
+			throw error(400, 'Trading unlock time must be a valid date or empty');
+		}
+		tradingUnlocksAt = new Date(fields.tradingUnlocksAt);
+	}
+
+	return {
+		symbol,
+		creatorId,
+		initialSupply: readDecimal('initialSupply', 8),
+		circulatingSupply: readDecimal('circulatingSupply', 8),
+		marketCap: readDecimal('marketCap', 2),
+		volume24h: readDecimal('volume24h', 2),
+		change24h: readDecimal('change24h', 4, true),
+		poolCoinAmount: readDecimal('poolCoinAmount', 8),
+		poolBaseCurrencyAmount: readDecimal('poolBaseCurrencyAmount', 8),
+		icon: iconValue as string | null,
+		isLocked: fields.isLocked,
+		tradingUnlocksAt
+	};
+}
+
 export const PATCH: RequestHandler = async ({ params, request }) => {
 	await requireAdmin(request);
 
@@ -40,9 +166,10 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 
 	const nameValue = formData.get('name');
 	const name = typeof nameValue === 'string' ? nameValue.trim() : '';
-	if (!name || name.length < 2 || name.length > 255 || !/^[a-zA-Z0-9]+$/.test(name)) {
-		throw error(400, 'Coin name must be 2-255 letters or numbers');
+	if (!name || name.length < 2 || name.length > 255 || /[\u0000-\u001f]/.test(name)) {
+		throw error(400, 'Coin name must be 2-255 printable characters');
 	}
+	const fields = parseCoinFields(formData);
 
 	const isListed = readBoolean(formData, 'isListed');
 	const lockAction = formData.get('lockAction');
@@ -80,6 +207,7 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 	let uploadedIconKey: string | null = null;
 	let result: {
 		previousIcon: string | null;
+		symbol: string;
 		coin: {
 			currentPrice: string;
 			marketCap: string;
@@ -88,6 +216,7 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 			poolCoinAmount: string;
 			poolBaseCurrencyAmount: string;
 		};
+		iconChanged: boolean;
 		priceUpdate: {
 			currentPrice: number;
 			marketCap: number;
@@ -111,10 +240,19 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 			const [currentCoin] = await tx
 				.select({
 					id: coin.id,
+					symbol: coin.symbol,
 					icon: coin.icon,
+					creatorId: coin.creatorId,
+					initialSupply: coin.initialSupply,
+					circulatingSupply: coin.circulatingSupply,
+					currentPrice: coin.currentPrice,
+					marketCap: coin.marketCap,
+					volume24h: coin.volume24h,
+					change24h: coin.change24h,
 					poolCoinAmount: coin.poolCoinAmount,
 					poolBaseCurrencyAmount: coin.poolBaseCurrencyAmount,
-					circulatingSupply: coin.circulatingSupply
+					isLocked: coin.isLocked,
+					tradingUnlocksAt: coin.tradingUnlocksAt
 				})
 				.from(coin)
 				.where(eq(coin.symbol, symbol))
@@ -122,8 +260,95 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 				.limit(1);
 
 			if (!currentCoin) throw error(404, 'Coin not found');
+			const nextSymbol = fields?.symbol ?? currentCoin.symbol;
+			if (nextSymbol !== currentCoin.symbol) {
+				const [symbolConflict] = await tx
+					.select({ id: coin.id })
+					.from(coin)
+					.where(eq(coin.symbol, nextSymbol))
+					.limit(1);
+				if (symbolConflict) throw error(409, 'That coin symbol is already in use');
+			}
+			if (fields?.creatorId) {
+				const [creator] = await tx
+					.select({ id: user.id })
+					.from(user)
+					.where(eq(user.id, fields.creatorId))
+					.limit(1);
+				if (!creator) throw error(400, 'Creator user not found');
+			}
 
 			let priceMetrics: Awaited<ReturnType<typeof calculate24hMetrics>> | null = null;
+			const nextInitialSupply = fields?.initialSupply ?? currentCoin.initialSupply;
+			const nextCirculatingSupply = fields?.circulatingSupply ?? currentCoin.circulatingSupply;
+			const nextPoolCoinAmount = fields?.poolCoinAmount ?? currentCoin.poolCoinAmount;
+			let nextPoolBaseCurrencyAmount =
+				fields?.poolBaseCurrencyAmount ?? currentCoin.poolBaseCurrencyAmount;
+			let nextPrice = price === null ? Number(currentCoin.currentPrice) : Number(price);
+			const reservesChanged =
+				Number(nextPoolCoinAmount) !== Number(currentCoin.poolCoinAmount) ||
+				Number(nextPoolBaseCurrencyAmount) !== Number(currentCoin.poolBaseCurrencyAmount);
+
+			if ((Number(nextPoolCoinAmount) === 0) !== (Number(nextPoolBaseCurrencyAmount) === 0)) {
+				throw error(400, 'Both liquidity reserves must be zero or both must be positive');
+			}
+			if (price !== null) {
+				if (Number(nextPoolCoinAmount) <= 0) {
+					throw error(400, 'Cannot set a price while the liquidity pool is empty');
+				}
+				const nextBaseReserve = Number(nextPoolCoinAmount) * Number(price);
+				if (!Number.isFinite(nextBaseReserve) || nextBaseReserve >= 1e22) {
+					throw error(400, 'Price is too high for the current liquidity pool');
+				}
+				nextPoolBaseCurrencyAmount = nextBaseReserve.toFixed(8);
+			} else if (fields && reservesChanged && Number(nextPoolCoinAmount) > 0) {
+				nextPrice = Number(nextPoolBaseCurrencyAmount) / Number(nextPoolCoinAmount);
+			}
+			if (!Number.isFinite(nextPrice) || nextPrice < 0 || nextPrice >= 1e22) {
+				throw error(400, 'Coin price is outside the supported range');
+			}
+
+			const priceChanged = nextPrice !== Number(currentCoin.currentPrice);
+			const supplyChanged = Number(nextCirculatingSupply) !== Number(currentCoin.circulatingSupply);
+			const marketCapWasEdited =
+				fields !== null && Number(fields.marketCap) !== Number(currentCoin.marketCap);
+			let nextMarketCap = Number(currentCoin.marketCap);
+
+			if (marketCapWasEdited && fields) {
+				nextMarketCap = Number(fields.marketCap);
+			} else if (priceChanged || supplyChanged) {
+				nextMarketCap = Math.min(Number(nextCirculatingSupply) * nextPrice, 1e38);
+			}
+			if (!Number.isFinite(nextMarketCap) || nextMarketCap < 0 || nextMarketCap >= 1e40) {
+				throw error(400, 'Market cap is outside the supported range');
+			}
+
+			if (priceChanged) {
+				await tx.insert(priceHistory).values({
+					coinId: currentCoin.id,
+					price: nextPrice.toFixed(8)
+				});
+				priceMetrics = await calculate24hMetrics(currentCoin.id, nextPrice, tx);
+			}
+
+			const nextVolume =
+				fields && Number(fields.volume24h) !== Number(currentCoin.volume24h)
+					? Number(fields.volume24h)
+					: priceMetrics
+						? Math.min(priceMetrics.volume24h, 1e38)
+						: Number(currentCoin.volume24h ?? 0);
+			const nextChange =
+				fields && Number(fields.change24h) !== Number(currentCoin.change24h)
+					? Number(fields.change24h)
+					: (priceMetrics?.change24h ?? Number(currentCoin.change24h ?? 0));
+			if (!Number.isFinite(nextVolume) || nextVolume < 0 || nextVolume >= 1e40) {
+				throw error(400, '24-hour volume is outside the supported range');
+			}
+			if (!Number.isFinite(nextChange) || Math.abs(nextChange) >= 1e10) {
+				throw error(400, '24-hour change is outside the supported range');
+			}
+
+			const shouldPublishPrice = fields !== null || price !== null;
 			let priceUpdate: {
 				currentPrice: number;
 				marketCap: number;
@@ -131,65 +356,51 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 				volume24h: number;
 				poolCoinAmount: number;
 				poolBaseCurrencyAmount: number;
-			} | null = null;
+			} | null = shouldPublishPrice
+				? {
+						currentPrice: nextPrice,
+						marketCap: nextMarketCap,
+						change24h: nextChange,
+						volume24h: nextVolume,
+						poolCoinAmount: Number(nextPoolCoinAmount),
+						poolBaseCurrencyAmount: Number(nextPoolBaseCurrencyAmount)
+					}
+				: null;
 
-			if (price !== null) {
-				if (
-					Number(currentCoin.poolCoinAmount) <= 0 ||
-					Number(currentCoin.poolBaseCurrencyAmount) <= 0
-				) {
-					throw error(400, 'Cannot set a price while the liquidity pool is empty');
-				}
-				if (
-					!Number.isFinite(Number(currentCoin.poolCoinAmount) * Number(price)) ||
-					Number(currentCoin.poolCoinAmount) * Number(price) >= 1e22
-				) {
-					throw error(400, 'Price is too high for the current liquidity pool');
-				}
-
-				await tx.insert(priceHistory).values({ coinId: currentCoin.id, price });
-				priceMetrics = await calculate24hMetrics(currentCoin.id, Number(price), tx);
-
-				priceUpdate = {
-					currentPrice: Number(price),
-					marketCap: Math.min(Number(currentCoin.circulatingSupply) * Number(price), 1e38),
-					change24h: priceMetrics.change24h,
-					volume24h: Math.min(priceMetrics.volume24h, 1e38),
-					poolCoinAmount: Number(currentCoin.poolCoinAmount),
-					poolBaseCurrencyAmount: Number(currentCoin.poolCoinAmount) * Number(price)
-				};
-			}
-
-			const iconUpdate = uploadedIconKey
-				? { icon: uploadedIconKey }
+			const iconValue = uploadedIconKey
+				? uploadedIconKey
 				: removeIcon
-					? { icon: null }
-					: {};
+					? null
+					: fields
+						? fields.icon
+						: currentCoin.icon;
 			const lockUpdate =
 				lockAction === 'lock'
 					? { isLocked: true, tradingUnlocksAt: null }
 					: lockAction === 'unlock'
 						? { isLocked: false, tradingUnlocksAt: null }
-						: {};
-			const priceUpdateValues =
-				price !== null && priceMetrics
-					? {
-							currentPrice: price,
-							marketCap: sql`LEAST(${coin.circulatingSupply} * CAST(${price} AS NUMERIC), 1e38::NUMERIC)`,
-							poolBaseCurrencyAmount: sql`${coin.poolCoinAmount} * CAST(${price} AS NUMERIC)`,
-							change24h: priceMetrics.change24h.toString(),
-							volume24h: Math.min(priceMetrics.volume24h, 1e38).toString()
-						}
-					: {};
+						: {
+								isLocked: fields?.isLocked ?? currentCoin.isLocked,
+								tradingUnlocksAt: fields ? fields.tradingUnlocksAt : currentCoin.tradingUnlocksAt
+							};
 
 			const [updatedCoin] = await tx
 				.update(coin)
 				.set({
 					name,
+					symbol: nextSymbol,
+					creatorId: fields ? fields.creatorId : currentCoin.creatorId,
+					icon: iconValue,
+					initialSupply: nextInitialSupply,
+					circulatingSupply: nextCirculatingSupply,
+					currentPrice: nextPrice.toFixed(8),
+					marketCap: nextMarketCap.toFixed(2),
+					volume24h: nextVolume.toFixed(2),
+					change24h: nextChange.toFixed(4),
+					poolCoinAmount: nextPoolCoinAmount,
+					poolBaseCurrencyAmount: nextPoolBaseCurrencyAmount,
 					isListed,
-					...iconUpdate,
 					...lockUpdate,
-					...priceUpdateValues,
 					updatedAt: new Date()
 				})
 				.where(eq(coin.id, currentCoin.id))
@@ -216,7 +427,9 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 
 			return {
 				previousIcon: currentCoin.icon,
+				symbol: nextSymbol,
 				coin: updatedCoin,
+				iconChanged: iconValue !== currentCoin.icon,
 				priceUpdate
 			};
 		});
@@ -231,20 +444,32 @@ export const PATCH: RequestHandler = async ({ params, request }) => {
 		throw error(500, 'Failed to update coin');
 	}
 
-	const iconChanged = Boolean(uploadedIconKey) || removeIcon;
-	if (iconChanged && result.previousIcon) {
+	if (
+		result.iconChanged &&
+		result.previousIcon &&
+		!result.previousIcon.startsWith('/') &&
+		!/^https?:\/\//i.test(result.previousIcon)
+	) {
 		await deleteObject(result.previousIcon).catch((cleanupError) => {
 			console.error('Failed to delete replaced coin icon:', cleanupError);
 		});
 	}
 
 	if (result.priceUpdate) {
+		const payload = JSON.stringify(result.priceUpdate);
 		void redis
-			.publish(`prices:${symbol}`, JSON.stringify(result.priceUpdate))
+			.publish(`prices:${result.symbol}`, payload)
 			.catch((publishError) =>
 				console.error('Failed to publish admin price update:', publishError)
 			);
+		if (result.symbol !== symbol) {
+			void redis
+				.publish(`prices:${symbol}`, payload)
+				.catch((publishError) =>
+					console.error('Failed to publish old-symbol admin price update:', publishError)
+				);
+		}
 	}
 
-	return json({ success: true, coin: result.coin });
+	return json({ success: true, symbol: result.symbol, coin: result.coin });
 };

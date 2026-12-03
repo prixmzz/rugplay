@@ -1,59 +1,53 @@
-import { env } from '$env/dynamic/public';
 import { error, isHttpError } from '@sveltejs/kit';
+import { generateDownloadUrl } from '$lib/server/s3';
 
 export async function GET({ params, request }) {
-    const path = params.path;
+	const path = params.path;
 
-    if (!path) {
-        throw error(400, 'Path is required');
-    }
+	if (!path) {
+		throw error(400, 'Path is required');
+	}
 
-    if (path.includes('..') || path.includes('\0')) {
-        throw error(400, 'Invalid path');
-    }
+	if (
+		path.includes('..') ||
+		path.includes('\0') ||
+		(!path.startsWith('avatars/') && !path.startsWith('coins/'))
+	) {
+		throw error(400, 'Invalid path');
+	}
 
-    if (!env.PUBLIC_B2_ENDPOINT || !env.PUBLIC_B2_BUCKET) {
-        throw error(500, 'Object storage is not configured');
-    }
+	try {
+		const downloadUrl = await generateDownloadUrl(path);
+		const response = await fetch(downloadUrl, { signal: request.signal });
 
-    const expectedHost = new URL(env.PUBLIC_B2_ENDPOINT).hostname;
-    const s3Url = `${env.PUBLIC_B2_ENDPOINT}/${env.PUBLIC_B2_BUCKET}/${path}`;
+		if (!response.ok) {
+			throw error(response.status, 'Failed to fetch from S3');
+		}
 
-    if (new URL(s3Url).hostname !== expectedHost) {
-        throw error(400, 'Invalid path');
-    }
+		const contentType = response.headers.get('content-type') || 'application/octet-stream';
 
-    try {
-        const response = await fetch(s3Url, { signal: request.signal });
+		let cacheControl: string;
 
-        if (!response.ok) {
-            throw error(response.status, 'Failed to fetch from S3');
-        }
+		if (path.startsWith('coins/')) {
+			cacheControl = 'public, max-age=31536000, immutable';
+		} else if (path.startsWith('avatars/')) {
+			cacheControl = 'public, max-age=60';
+		} else {
+			cacheControl = 'public, max-age=86400';
+		}
 
-        const contentType = response.headers.get('content-type') || 'application/octet-stream';
-
-        let cacheControl: string;
-        
-        if (path.includes('/coin/') || path.includes('coin-icon')) {
-            cacheControl = 'public, max-age=31536000, immutable';
-        } else if (path.includes('/avatars/') || path.includes('profile-') || path.includes('avatar')) {
-            cacheControl = 'public, max-age=60';
-        } else {
-            cacheControl = 'public, max-age=86400';
-        }
-
-        return new Response(response.body, {
-            headers: {
-                'Content-Type': contentType,
-                'Cache-Control': cacheControl,
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Methods': 'GET',
-                'Access-Control-Allow-Headers': 'Content-Type'
-            }
-        });
-    } catch (e) {
-        if (isHttpError(e)) throw e;
-        console.error('Proxy error:', e);
-        throw error(500, 'Failed to proxy S3 request');
-    }
+		return new Response(response.body, {
+			headers: {
+				'Content-Type': contentType,
+				'Cache-Control': cacheControl,
+				'Access-Control-Allow-Origin': '*',
+				'Access-Control-Allow-Methods': 'GET',
+				'Access-Control-Allow-Headers': 'Content-Type'
+			}
+		});
+	} catch (e) {
+		if (isHttpError(e)) throw e;
+		console.error('Proxy error:', e);
+		throw error(500, 'Failed to proxy S3 request');
+	}
 }

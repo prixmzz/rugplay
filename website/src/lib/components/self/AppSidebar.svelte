@@ -12,7 +12,6 @@
 		Store01Icon,
 		Briefcase01Icon,
 		Coins02Icon,
-		ArrowUpDownIcon,
 		Logout01Icon,
 		Wallet01Icon,
 		ChampionIcon,
@@ -64,7 +63,6 @@
 		navMain: [
 			{ title: 'Home', url: '/', icon: Home03Icon },
 			{ title: 'Market', url: '/market', icon: Store01Icon },
-			{ title: 'Hopium', url: '/hopium', icon: ArrowUpDownIcon },
 			{ title: 'Arcade', url: '/arcade', icon: Joystick04Icon },
 			{ title: 'Leaderboard', url: '/leaderboard', icon: ChampionIcon },
 			{ title: 'Shop', url: '/shop', icon: ShoppingBasket01Icon },
@@ -359,6 +357,9 @@
 											<span class="text-muted-foreground">by</span>
 										{/if}
 										<span class="text-muted-foreground">@{trade.username}</span>
+										{#if trade.isBot}
+											<Badge variant="outline" class="h-4 px-1 text-[9px]">BOT</Badge>
+										{/if}
 									</div>
 								</div>
 							</button>

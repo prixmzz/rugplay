@@ -719,9 +719,6 @@
 						<h1 class="text-2xl font-bold sm:text-4xl">{coin.name}</h1>
 						<div class="mt-1 flex flex-wrap items-center gap-2">
 							<Badge variant="outline" class="text-sm sm:text-lg">*{coin.symbol}</Badge>
-							{#if coin.stockTicker}
-								<Badge variant="secondary" class="text-xs">SIMULATED STOCK TRACKER</Badge>
-							{/if}
 							{#if $isConnectedStore}
 								<Badge
 									variant="outline"
@@ -763,11 +760,6 @@
 								</Button>
 							{/if}
 						</div>
-						{#if coin.stockTicker}
-							<p class="mt-2 text-sm text-muted-foreground">
-								Synthetic in-game pricing only. This is not a real stock and grants no stock ownership.
-							</p>
-						{/if}
 					</div>
 				</div>
 				<div class="flex flex-col items-start gap-2 sm:items-end sm:text-right">

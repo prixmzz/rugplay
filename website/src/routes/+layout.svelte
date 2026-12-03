@@ -114,7 +114,6 @@
 			'/admin/seasons': 'Season Settings',
 			'/admin/bots': 'Bot Activity',
 			'/transactions': 'Transactions',
-			'/hopium': 'Hopium',
 			'/arcade': 'Arcade',
 			'/live': 'Live Trades',
 			'/treemap': 'Treemap',
@@ -137,10 +136,6 @@
 		if (routeId.startsWith('/user/[username]')) {
 			return 'User Profile';
 		}
-		if (routeId.startsWith('/hopium/[id]')) {
-			return 'Prediction Question';
-		}
-
 		return titleMap[routeId] || 'Rugplay';
 	}
 

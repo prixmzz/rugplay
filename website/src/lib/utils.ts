@@ -35,6 +35,8 @@ export function isApplePlatform(): boolean {
 
 export function getPublicUrl(key: string | null): string | null {
     if (!key) return null;
+    if (key.startsWith('/') && !key.startsWith('//')) return key;
+    if (/^https:\/\//i.test(key)) return key;
     return `/api/proxy/s3/${key}`;
 }
 
@@ -81,30 +83,44 @@ export function formatChange(value: number): string {
     return `${sign}${compact}%`;
 }
 
-export function formatValue(value: number | string): string {
+export function formatValue(value: number | string, truncate = false): string {
     const numValue = typeof value === 'string' ? parseFloat(value) : value;
     if (typeof numValue !== 'number' || isNaN(numValue)) return '$0.00';
 
-    if (numValue < 0) return `-${formatValue(-numValue)}`;
+    if (numValue < 0) return `-${formatValue(-numValue, truncate)}`;
 
-    if (numValue >= 1e21) return `$${(numValue / 1e21).toFixed(2)}Sx`;
-    if (numValue >= 1e18) return `$${(numValue / 1e18).toFixed(2)}Qi`;
-    if (numValue >= 1e15) return `$${(numValue / 1e15).toFixed(2)}Qa`;
-    if (numValue >= 1e12) return `$${(numValue / 1e12).toFixed(2)}T`;
-    if (numValue >= 1e9) return `$${(numValue / 1e9).toFixed(2)}B`;
-    if (numValue >= 1e6) return `$${(numValue / 1e6).toFixed(2)}M`;
-    if (numValue >= 1e3) return `$${(numValue / 1e3).toFixed(2)}K`;
+    const truncateTo = (number: number, precision: number): number => {
+        const factor = 10 ** precision;
+        const scaled = number * factor;
+        return Math.trunc(scaled + Number.EPSILON * Math.abs(scaled)) / factor;
+    };
+    const compact = (divisor: number, suffix: string): string => {
+        const scaled = numValue / divisor;
+        const displayValue = truncate ? truncateTo(scaled, 2) : scaled;
+        return `$${displayValue.toFixed(2)}${suffix}`;
+    };
+
+    if (numValue >= 1e21) return compact(1e21, 'Sx');
+    if (numValue >= 1e18) return compact(1e18, 'Qi');
+    if (numValue >= 1e15) return compact(1e15, 'Qa');
+    if (numValue >= 1e12) return compact(1e12, 'T');
+    if (numValue >= 1e9) return compact(1e9, 'B');
+    if (numValue >= 1e6) return compact(1e6, 'M');
+    if (numValue >= 1e3) return compact(1e3, 'K');
 
     if (numValue < 0.01) {
         const str = numValue.toString();
         const match = str.match(/^0\.0*(\d{2})/);
         if (match) {
             const zerosAfterDecimal = str.indexOf(match[1]) - 2;
-            return `$${numValue.toFixed(zerosAfterDecimal + 2)}`;
+            const precision = zerosAfterDecimal + 2;
+            const displayValue = truncate ? truncateTo(numValue, precision) : numValue;
+            return `$${displayValue.toFixed(precision)}`;
         }
     }
 
-    return `$${numValue.toFixed(2)}`;
+    const displayValue = truncate ? truncateTo(numValue, 2) : numValue;
+    return `$${displayValue.toFixed(2)}`;
 }
 
 export function formatQuantity(value: number): string {

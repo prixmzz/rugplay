@@ -9,7 +9,6 @@
 		Search01Icon,
 		Home03Icon,
 		Store01Icon,
-		ArrowUpDownIcon,
 		Joystick04Icon,
 		ChampionIcon,
 		ShoppingBasket01Icon,
@@ -28,7 +27,6 @@
 		Shield01Icon,
 		Moon01Icon,
 		Sun01Icon,
-		MessageQuestionIcon,
 		StarIcon,
 		Clock01Icon
 	} from '@hugeicons/core-free-icons';
@@ -53,7 +51,6 @@
 		{ title: 'Market', url: '/market', icon: Store01Icon, keywords: 'coins browse' },
 		{ title: 'Portfolio', url: '/portfolio', icon: Briefcase01Icon, auth: true, keywords: 'holdings' },
 		{ title: 'Transactions', url: '/transactions', icon: ReceiptDollarIcon, auth: true, keywords: 'history' },
-		{ title: 'Hopium', url: '/hopium', icon: ArrowUpDownIcon, keywords: 'predictions bets' },
 		{ title: 'Arcade', url: '/arcade', icon: Joystick04Icon, keywords: 'games gamble' },
 		{ title: 'Arcade: Coinflip', url: '/arcade?game=coinflip', icon: Joystick04Icon, keywords: 'game' },
 		{ title: 'Arcade: Slots', url: '/arcade?game=slots', icon: Joystick04Icon, keywords: 'game' },
@@ -82,20 +79,18 @@
 		{ id: 'all', label: 'All' },
 		{ id: 'coin', label: 'Coins' },
 		{ id: 'user', label: 'Players' },
-		{ id: 'question', label: 'Hopium' },
 		{ id: 'page', label: 'Pages' }
 	] as const;
 	type FilterId = (typeof FILTERS)[number]['id'];
 
 	type Item = {
-		kind: 'coin' | 'user' | 'question' | 'page' | 'action';
+		kind: 'coin' | 'user' | 'page' | 'action';
 		group: string;
 		key: string;
 		url?: string;
 		run?: () => void;
 		coin?: any;
 		user?: any;
-		question?: any;
 		page?: PageEntry;
 		title?: string;
 		icon?: any;
@@ -109,7 +104,6 @@
 	let filter = $state<FilterId>('all');
 	let coins = $state<any[]>([]);
 	let users = $state<any[]>([]);
-	let questions = $state<any[] | null>(null);
 	let watchlist = $state<any[]>([]);
 	let following = $state<any[]>([]);
 	let recents = $state<Recent[]>([]);
@@ -173,21 +167,6 @@
 				]
 	);
 
-	let questionItems = $derived<Item[]>(
-		!shows('question') || !questions || (!needle && filter !== 'question')
-			? []
-			: questions
-					.filter((entry) => !needle || entry.question.toLowerCase().includes(needle))
-					.slice(0, filter === 'question' ? 12 : 4)
-					.map((entry) => ({
-						kind: 'question' as const,
-						group: 'Hopium',
-						key: `question:${entry.id}`,
-						url: `/hopium/${entry.id}`,
-						question: entry
-					}))
-	);
-
 	const coinItem = (coin: any, group: string): Item => ({
 		kind: 'coin',
 		group,
@@ -238,7 +217,6 @@
 					user
 				}))
 			: []),
-		...questionItems,
 		...pageItems,
 		...actionItems
 	]);
@@ -299,10 +277,6 @@
 			watchlist = [];
 			following = [];
 		}
-		load('/api/hopium/questions?status=ACTIVE&limit=50').then((result) => {
-			if (result && !controller.signal.aborted) questions = result.questions ?? [];
-		});
-
 		return () => controller.abort();
 	});
 
@@ -514,12 +488,6 @@
 							{/if}
 							<span class="text-muted-foreground ml-1 text-xs">@{item.user.username}</span>
 						</span>
-					{:else if item.kind === 'question'}
-						<HugeiconsIcon icon={MessageQuestionIcon} class="text-muted-foreground h-4 w-4 shrink-0" />
-						<span class="min-w-0 flex-1 truncate">{item.question.question}</span>
-						<Badge variant="outline" class="shrink-0 text-xs">
-							{item.question.yesPercentage.toFixed(0)}% yes
-						</Badge>
 					{:else if item.kind === 'page' && item.page}
 						<HugeiconsIcon icon={item.page.icon} class="text-muted-foreground h-4 w-4" />
 						<span class="flex-1">{item.page.title}</span>
